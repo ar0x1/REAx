@@ -207,28 +207,28 @@ class MainActivity : ComponentActivity() {
                                         onClick = { selectedTab = 0 },
                                         colors = navColors,
                                         icon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
-                                        label = { Text("CONTROL", style = MaterialTheme.typography.labelSmall) },
+                                        label = { Text("Home", style = MaterialTheme.typography.labelSmall) },
                                     )
                                     NavigationBarItem(
                                         selected = selectedTab == 1,
                                         onClick = { selectedTab = 1 },
                                         colors = navColors,
                                         icon = { Icon(Icons.Rounded.AccountTree, contentDescription = null) },
-                                        label = { Text("WORKFLOWS", style = MaterialTheme.typography.labelSmall) },
+                                        label = { Text("Saved", style = MaterialTheme.typography.labelSmall) },
                                     )
                                     NavigationBarItem(
                                         selected = selectedTab == 2,
                                         onClick = { selectedTab = 2 },
                                         colors = navColors,
                                         icon = { Icon(Icons.Rounded.Security, contentDescription = null) },
-                                        label = { Text("SETUP", style = MaterialTheme.typography.labelSmall) },
+                                        label = { Text("Setup", style = MaterialTheme.typography.labelSmall) },
                                     )
                                     NavigationBarItem(
                                         selected = selectedTab == 3,
                                         onClick = { selectedTab = 3 },
                                         colors = navColors,
                                         icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
-                                        label = { Text("SETTINGS", style = MaterialTheme.typography.labelSmall) },
+                                        label = { Text("Settings", style = MaterialTheme.typography.labelSmall) },
                                     )
                                 }
                             }
