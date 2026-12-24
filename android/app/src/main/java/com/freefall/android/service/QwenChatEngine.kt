@@ -11,12 +11,19 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
+sealed interface QwenRoute {
+    data class Chat(val reply: String) : QwenRoute
+    data class Action(val instruction: String) : QwenRoute
+}
+
 /**
  * On-device conversational brain powered by Qwen3-0.6B Q4_K_M (GGUF) via llama.cpp JNI.
  *
- * Separation of concerns:
- * - Needle 3 handles ALL tool calls and Android actions.
- * - Qwen3-0.6B handles normal conversation, Q&A, Hinglish/English chat, and screen explanations.
+ * Pipeline role (Brain -> Hands -> Result -> Brain):
+ * 1. [planTurn] understands User Voice/Text (English, Hindi, Hinglish):
+ *    - Conversational message -> returns [QwenRoute.Chat] directly.
+ *    - Phone action request   -> returns [QwenRoute.Action] with a clean command for Needle 3.
+ * 2. [summarizeResult] receives the real Android Executor outcome and responds naturally.
  *
  * Always runs in non-thinking mode (`<think>\n\n</think>\n\n` assistant prefill) with
  * compact 2K–4K context (default 2048 tokens) for fast, low-memory offline replies.
@@ -103,6 +110,88 @@ class QwenChatEngine {
     }
 
     /**
+     * Brain step 1: Understands user voice/text in non-thinking mode.
+     * Emits either:
+     * - [QwenRoute.Action] ("ACTION: <clean English phone command>") for Needle 3
+     * - [QwenRoute.Chat] (direct conversational reply to the user)
+     */
+    suspend fun planTurn(
+        userMessage: String,
+        screenContext: ScreenContext? = null,
+        maxNewTokens: Int = 180,
+    ): QwenRoute? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (_status.value != NativeModelStatus.READY) return@withContext null
+            val cleanedInput = userMessage.trim()
+            if (cleanedInput.isEmpty()) return@withContext null
+
+            val prompt = buildBrainRouterPrompt(cleanedInput, screenContext)
+            val raw = runCatching {
+                nativeGenerate(prompt, maxNewTokens, 0.35f)
+            }.getOrNull() ?: return@withContext null
+
+            if (raw.startsWith("ERROR:")) return@withContext null
+            val cleaned = cleanReply(raw)
+            if (cleaned.isEmpty()) return@withContext null
+
+            val actionLine = cleaned.lines()
+                .map { it.trim() }
+                .firstOrNull { it.startsWith("ACTION:", ignoreCase = true) }
+
+            if (actionLine != null) {
+                val instruction = actionLine.substringAfter(":").trim().trim('"', '\'')
+                if (instruction.isNotEmpty()) {
+                    return@withContext QwenRoute.Action(instruction)
+                }
+            }
+
+            history.addLast(ChatTurn("user", cleanedInput))
+            history.addLast(ChatTurn("assistant", cleaned))
+            while (history.size > MAX_HISTORY_TURNS * 2) {
+                history.removeFirst()
+            }
+            QwenRoute.Chat(cleaned)
+        }
+    }
+
+    /**
+     * Brain step 2: After Needle 3 + SafetyGate + Android Executor finish,
+     * responds naturally to the user based on the real execution result.
+     */
+    suspend fun summarizeResult(
+        userMessage: String,
+        actionInstruction: String,
+        succeeded: Boolean,
+        resultDetail: String,
+        maxNewTokens: Int = 96,
+    ): String? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (_status.value != NativeModelStatus.READY) return@withContext null
+            val systemText = "You are ARQ0N, an offline Android assistant created by ar0x. " +
+                "Write one short, natural spoken reply (max 18 words) in the user's language (English, Hindi, or Hinglish) reporting the action result. No prefixes."
+            val userContent = "User asked: $userMessage\n" +
+                "Action run: $actionInstruction\n" +
+                "Status: ${if (succeeded) "SUCCESS" else "FAILED"}\n" +
+                "Detail: ${resultDetail.ifBlank { if (succeeded) "Completed" else "Action could not be completed" }}"
+            val prompt = buildSinglePrompt(systemText, userContent)
+            val raw = runCatching {
+                nativeGenerate(prompt, maxNewTokens, 0.5f)
+            }.getOrNull() ?: return@withContext null
+            if (raw.startsWith("ERROR:")) return@withContext null
+
+            val cleaned = cleanReply(raw)
+            if (cleaned.isEmpty()) return@withContext null
+
+            history.addLast(ChatTurn("user", userMessage.trim()))
+            history.addLast(ChatTurn("assistant", cleaned))
+            while (history.size > MAX_HISTORY_TURNS * 2) {
+                history.removeFirst()
+            }
+            cleaned
+        }
+    }
+
+    /**
      * Generates a concise, natural non-thinking reply using Qwen3-0.6B Q4_K_M.
      * Optional compact text-only [screenContext] lets the user ask questions about the screen
      * without ever sending raw screenshots to the model.
@@ -153,20 +242,34 @@ class QwenChatEngine {
         }
     }
 
-    private fun buildNonThinkingPrompt(userMessage: String, screenContext: ScreenContext?): String {
+    private fun buildBrainRouterPrompt(userMessage: String, screenContext: ScreenContext?): String {
         val systemText = buildString {
-            append("You are ARQ0N, a helpful, concise offline voice and chat assistant on Android created by ar0x. ")
-            append("Answer clearly in the user's language (English, Hindi, or Hinglish). ")
-            append("Keep replies short and natural for speaking aloud. ")
-            append("You are in normal chat mode; phone tap/scroll actions are handled separately by Needle 3.")
+            append("You are ARQ0N's brain on Android (created by ar0x). ")
+            append("Decide whether the user wants a PHONE ACTION or NORMAL CHAT.\n")
+            append("- If the user asks to control the phone (open app, tap, type, scroll, back, home, toggle, search, click, highlight), output ONLY one line:\n")
+            append("ACTION: <short clear English command>\n")
+            append("- Otherwise (greetings, questions, chat, explanations), answer directly in 1–2 short natural sentences in the user's language (English, Hindi, or Hinglish). ")
+            append("Never invent actions the user did not ask for.")
             if (screenContext != null && screenContext.elements.isNotEmpty()) {
                 val summary = ScreenContextBuilder.toCompactPrompt(screenContext, maxItems = 18)
-                append("\nVisible screen text (for context only):\n")
-                append(summary.take(700))
+                append("\nVisible screen text:\n")
+                append(summary.take(650))
             }
         }
+        return buildWithHistoryPrompt(systemText, userMessage)
+    }
 
-        return buildString {
+    private fun buildSinglePrompt(systemText: String, userMessage: String): String =
+        buildString {
+            append("<|im_start|>system\n")
+            append(systemText)
+            append("<|im_end|>\n<|im_start|>user\n")
+            append(userMessage)
+            append("<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")
+        }
+
+    private fun buildWithHistoryPrompt(systemText: String, userMessage: String): String =
+        buildString {
             append("<|im_start|>system\n")
             append(systemText)
             append("<|im_end|>\n")
@@ -183,6 +286,20 @@ class QwenChatEngine {
             // Official Qwen3 non-thinking mode prefill: skips reasoning tokens completely.
             append("<|im_start|>assistant\n<think>\n\n</think>\n\n")
         }
+
+    private fun buildNonThinkingPrompt(userMessage: String, screenContext: ScreenContext?): String {
+        val systemText = buildString {
+            append("You are ARQ0N, a helpful, concise offline voice and chat assistant on Android created by ar0x. ")
+            append("Answer clearly in the user's language (English, Hindi, or Hinglish). ")
+            append("Keep replies short and natural for speaking aloud. ")
+            append("You are in normal chat mode; phone tap/scroll actions are handled separately by Needle 3.")
+            if (screenContext != null && screenContext.elements.isNotEmpty()) {
+                val summary = ScreenContextBuilder.toCompactPrompt(screenContext, maxItems = 18)
+                append("\nVisible screen text (for context only):\n")
+                append(summary.take(700))
+            }
+        }
+        return buildWithHistoryPrompt(systemText, userMessage)
     }
 
     private fun cleanReply(raw: String): String =

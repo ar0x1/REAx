@@ -22,42 +22,6 @@ import kotlinx.coroutines.delay
  */
 class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
 
-    private companion object {
-        val CONVERSATIONAL_PREFIX = Regex(
-            """^(hi|hello|hey|yo|namaste|salam|good\s+(morning|afternoon|evening)|how\s+are|what\s+is|what's|whats|who\s+is|who\s+are|why\s+|when\s+|where\s+|explain|tell\s+me|describe|summarize|translate|define|meaning\s+of|write\s+a|draft\s+|suggest|recommend|help\s+me\s+understand|kya\s+|kaise\s+|kyu\s+|kyon\s+|kaun\s+|kab\s+|kahan\s+|batao|samjhao|thanks|thank\s+you|bye|ok|okay)\b""",
-            RegexOption.IGNORE_CASE,
-        )
-        val EXPLICIT_ACTION_VERB = Regex(
-            """\b(open|launch|start|tap|press|click|hit|toggle|turn\s+on|turn\s+off|enable|disable|scroll|swipe|type|enter|search\s+for|go\s+back|go\s+home|recents|notifications|highlight|run)\b""",
-            RegexOption.IGNORE_CASE,
-        )
-    }
-
-    private fun isLikelyConversation(text: String): Boolean {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return false
-        if (EXPLICIT_ACTION_VERB.containsMatchIn(trimmed)) return false
-        return CONVERSATIONAL_PREFIX.containsMatchIn(trimmed) || trimmed.endsWith("?")
-    }
-
-    private suspend fun replyWithQwen(
-        userMessage: String,
-        screenContext: com.freefall.android.vision.ScreenContext?,
-    ): Boolean {
-        if (runtime.qwenChat.status.value != NativeModelStatus.READY) return false
-        runtime.setAgentState(com.freefall.android.data.AgentVisualState.THINKING, "Thinking…")
-        runtime.setStatusLabel("Thinking (Qwen3)…")
-        val reply = runtime.qwenChat.chat(userMessage = userMessage, screenContext = screenContext)
-            ?: return false
-        runtime.eventLog.add(FeedKind.AGENT, reply)
-        runtime.setAgentState(com.freefall.android.data.AgentVisualState.COMPLETED, reply)
-        runtime.setStatusLabel("Ready")
-        if (runtime.settingsStore.state.value.speakReplies) {
-            runtime.voiceManager.speakOffline(reply)
-        }
-        return true
-    }
-
     suspend fun handleInput(input: String, mode: SessionMode, routineOnly: Boolean) {
         val settings = runtime.settingsStore.state.value
         val trimmed = input.trim()
@@ -124,14 +88,13 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
                 else -> Unit
             }
 
-            // Clean Separation of Concerns:
-            // - Needle 3 (35 MB) handles ALL tool calls and Android actions.
-            // - Qwen3-0.6B Q4_K_M (397 MB, non-thinking) handles ALL normal conversation & Q&A.
+            // EXACT Pipeline:
+            // User Voice/Text -> Qwen3-0.6B (Brain) -> Needle 3 (Hands) -> SafetyGate -> Executor -> Action Result -> Qwen3-0.6B (Responds)
             val needleReady = runtime.needleEngine.status.value == NativeModelStatus.READY
             val qwenReady = runtime.qwenChat.status.value == NativeModelStatus.READY
 
             if (!needleReady && !qwenReady) {
-                val msg = "Download Needle 3 or Qwen3-0.6B in Settings → AI Models"
+                val msg = "Download Needle 3 and Qwen3-0.6B in Settings → AI Models"
                 runtime.setAgentState(com.freefall.android.data.AgentVisualState.FAILED, msg)
                 runtime.setStatusLabel("Download AI model")
                 runtime.eventLog.add(
@@ -139,67 +102,85 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
                     "No AI model ready",
                     "Open Settings → AI Models and tap Download.",
                 )
-                runtime.voiceManager.speakOffline("Please download an AI model in Settings first.")
+                runtime.voiceManager.speakOffline("Please download the AI models in Settings first.")
                 return
             }
 
-            // Pure conversational message -> route straight to Qwen3-0.6B (no accidental taps).
-            if (qwenReady && isLikelyConversation(stepText)) {
-                val spoke = replyWithQwen(stepText, context)
-                if (spoke) continue
+            // 1. QWEN 0.6B (THE BRAIN): understand request & decide Chat vs Action
+            var actionInstruction = stepText
+            if (qwenReady) {
+                runtime.setAgentState(com.freefall.android.data.AgentVisualState.THINKING, "Thinking…")
+                runtime.setStatusLabel("Thinking…")
+                when (val route = runtime.qwenChat.planTurn(stepText, context)) {
+                    is QwenRoute.Chat -> {
+                        runtime.eventLog.add(FeedKind.AGENT, route.reply)
+                        runtime.setAgentState(com.freefall.android.data.AgentVisualState.COMPLETED, route.reply)
+                        runtime.setStatusLabel("Ready")
+                        if (runtime.settingsStore.state.value.speakReplies) {
+                            runtime.voiceManager.speakOffline(route.reply)
+                        }
+                        continue
+                    }
+                    is QwenRoute.Action -> {
+                        actionInstruction = route.instruction
+                    }
+                    null -> {
+                        // Fall through to Needle 3 directly if Qwen3 returned nothing
+                    }
+                }
             }
 
-            runtime.setAgentState(com.freefall.android.data.AgentVisualState.THINKING, "Thinking…")
-            runtime.setStatusLabel("Thinking…")
+            // 2. NEEDLE 3 (THE HANDS): turn clean action intent into grounded tool calls
+            if (!needleReady) {
+                val hint = "Needle 3 is needed to perform actions. Download it in Settings."
+                runtime.setAgentState(com.freefall.android.data.AgentVisualState.FAILED, hint)
+                runtime.eventLog.add(FeedKind.ERROR, "Action model missing", hint)
+                runtime.voiceManager.speakOffline(hint)
+                return
+            }
+
+            runtime.setAgentState(com.freefall.android.data.AgentVisualState.THINKING, "Acting…")
+            runtime.setStatusLabel("Needle 3 acting…")
 
             var chosenLines: List<String>? = null
             var chosenSource = ""
             var suppressedFallback: List<String> = emptyList()
-            var needleReplyOnly = false
 
-            if (needleReady) {
-                val decision = runtime.needleEngine.planCommandsFromVision(
-                    request = stepText,
-                    mode = mode,
-                    screenContext = context,
-                )
-                val conf = decision?.confidence
-                if (decision != null && decision.lines.isNotEmpty()) {
-                    val onlySay = decision.lines.all { it.trimStart().startsWith("say ", ignoreCase = true) }
-                    if (onlySay && qwenReady) {
-                        // Prefer Qwen3-0.6B for natural conversation instead of Needle 3's short reply tool.
-                        needleReplyOnly = true
-                    } else if (conf == null || conf >= Needle3Engine.LOW_CONFIDENCE_THRESHOLD) {
-                        chosenLines = decision.lines
-                        chosenSource = "Needle 3" + (conf?.let { " (${(it * 100).toInt()}%)" } ?: "")
-                    } else if (decision.suppressedLines.isNotEmpty()) {
-                        suppressedFallback = decision.suppressedLines
-                    }
-                } else if (decision != null && decision.suppressedLines.isNotEmpty()) {
-                    suppressedFallback = decision.suppressedLines
-                }
-            }
-
-            // If Needle 3 only wanted to chat OR found no action tool call, let Qwen3-0.6B answer naturally.
-            if (chosenLines.isNullOrEmpty() && qwenReady && (needleReplyOnly || suppressedFallback.isEmpty())) {
-                val spoke = replyWithQwen(stepText, context)
-                if (spoke) continue
+            val decision = runtime.needleEngine.planCommandsFromVision(
+                request = actionInstruction,
+                mode = mode,
+                screenContext = context,
+            )
+            val conf = decision?.confidence
+            if (decision != null && decision.lines.isNotEmpty() &&
+                (conf == null || conf >= Needle3Engine.LOW_CONFIDENCE_THRESHOLD)
+            ) {
+                chosenLines = decision.lines
+                chosenSource = "Needle 3" + (conf?.let { " (${(it * 100).toInt()}%)" } ?: "")
+            } else if (decision != null && decision.suppressedLines.isNotEmpty()) {
+                suppressedFallback = decision.suppressedLines
             }
 
             if (chosenLines.isNullOrEmpty()) {
-                val hint = if (suppressedFallback.isNotEmpty()) {
-                    "Action withheld (low confidence) — try rephrasing."
-                } else if (!needleReady) {
-                    "Needle 3 is needed for phone actions. Download it in Settings."
+                val detail = if (suppressedFallback.isNotEmpty()) {
+                    "Action withheld (low confidence)"
                 } else {
-                    "Couldn't understand — try again"
+                    "No matching UI action found"
                 }
-                runtime.setAgentState(com.freefall.android.data.AgentVisualState.FAILED, hint)
-                runtime.eventLog.add(FeedKind.ERROR, "No action planned", hint)
-                runtime.voiceManager.speakOffline("Sorry, I didn't understand that. Please try again.")
+                val response = if (qwenReady) {
+                    runtime.qwenChat.summarizeResult(stepText, actionInstruction, false, detail)
+                } else {
+                    null
+                } ?: "$detail — try rephrasing."
+                runtime.setAgentState(com.freefall.android.data.AgentVisualState.FAILED, response)
+                runtime.eventLog.add(FeedKind.ERROR, response, detail)
+                if (runtime.settingsStore.state.value.speakReplies) {
+                    runtime.voiceManager.speakOffline(response)
+                }
                 return
             }
 
+            // 3. SAFETY GATE + ANDROID EXECUTOR
             val plan = OnDevicePlanner.PlanResult(
                 lines = chosenLines,
                 summary = "$chosenSource step ${idx + 1}",
@@ -209,16 +190,35 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
             val cmds = plan.lines.mapIndexed { cIdx, line ->
                 WireCommand(cmdId = "local-${idx + 1}-${cIdx + 1}", line = line)
             }
+            var stepOk = true
+            var stepDetail = "Done"
             if (cmds.isNotEmpty()) {
-                runtime.setAgentState(com.freefall.android.data.AgentVisualState.EXECUTING, "Executing: $stepText")
+                runtime.setAgentState(com.freefall.android.data.AgentVisualState.EXECUTING, "Executing: $actionInstruction")
                 val results = runtime.sessionClient.executeCommands(cmds)
-                val hadError = results.any { !it.ok }
-                if (hadError) {
-                    runtime.setAgentState(
-                        com.freefall.android.data.AgentVisualState.FAILED,
-                        results.firstOrNull { !it.ok }?.error ?: "Action failed",
-                    )
+                val firstErr = results.firstOrNull { !it.ok }
+                if (firstErr != null) {
+                    stepOk = false
+                    stepDetail = firstErr.error ?: "Action failed"
                 }
+            }
+
+            // 4. ACTION RESULT -> QWEN 0.6B (RESPONDS TO USER)
+            val onlySaidText = plan.lines.all { it.trimStart().startsWith("say ", ignoreCase = true) }
+            if (idx == steps.lastIndex && qwenReady && !onlySaidText) {
+                val spoken = runtime.qwenChat.summarizeResult(stepText, actionInstruction, stepOk, stepDetail)
+                if (!spoken.isNullOrBlank()) {
+                    runtime.eventLog.add(if (stepOk) FeedKind.AGENT else FeedKind.ERROR, spoken)
+                    runtime.setAgentState(
+                        if (stepOk) com.freefall.android.data.AgentVisualState.COMPLETED else com.freefall.android.data.AgentVisualState.FAILED,
+                        spoken,
+                    )
+                    runtime.setStatusLabel("Ready")
+                    if (runtime.settingsStore.state.value.speakReplies) {
+                        runtime.voiceManager.speakOffline(spoken)
+                    }
+                }
+            } else if (!stepOk) {
+                runtime.setAgentState(com.freefall.android.data.AgentVisualState.FAILED, stepDetail)
             }
 
             if (plan.suggestedRoutine != null && settings.captureMode == "app" && mode != SessionMode.DRY_RUN && mode != SessionMode.GUIDE) {
@@ -230,9 +230,11 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
             }
         }
 
-        if (!runtime.emergencyStopped.value) {
-            runtime.setAgentState(com.freefall.android.data.AgentVisualState.COMPLETED, "Completed: $trimmed")
-            runtime.setStatusLabel("Offline ready")
+        if (!runtime.emergencyStopped.value && runtime.agentState.value != com.freefall.android.data.AgentVisualState.COMPLETED &&
+            runtime.agentState.value != com.freefall.android.data.AgentVisualState.FAILED
+        ) {
+            runtime.setAgentState(com.freefall.android.data.AgentVisualState.COMPLETED, "Done: $trimmed")
+            runtime.setStatusLabel("Ready")
         }
     }
 

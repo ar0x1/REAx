@@ -293,7 +293,7 @@ fun SettingsScreen(
                 Column {
                     Text("AI Models", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Needle 3 handles actions. Qwen3-0.6B handles chat.",
+                        "Qwen3-0.6B thinks & replies. Needle 3 acts.",
                         style = MaterialTheme.typography.bodySmall,
                         color = c.textMuted,
                     )
