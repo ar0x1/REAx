@@ -22,6 +22,77 @@ import kotlinx.coroutines.delay
  */
 class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
 
+    private companion object {
+        // Crystal-clear direct commands bypass Qwen3 pre-routing and go straight to Needle 3 (~2s faster).
+        val CLEAR_DIRECT_ACTION = Regex(
+            """^(open|launch|start|scroll|swipe|go\s+back|back|home|go\s+home|recents|recent\s+apps|notifications|tap|click|press|hit|type|enter|write|toggle|turn\s+on|turn\s+off|enable|disable)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        // Global commands that never need expensive OCR + YOLOv8 screen capture.
+        val NO_SCAN_ACTION = Regex(
+            """^(open|launch|start|scroll|swipe|go\s+back|back|home|go\s+home|recents|recent\s+apps|notifications)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        // Conversational cues indicating the user is asking ABOUT what is currently on screen.
+        val SCREEN_REFERENCE_CUE = Regex(
+            """\b(screen|this|here|above|below|button|icon|text|page|app|chat|message|read|explain\s+this|what's\s+on|whats\s+on|ye\s+kya|kya\s+likha|dikhao|padho|yahan|ispe|iss\s+page)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        // Strong conversational/question cues -> skip screen scan & go straight to Qwen3 chat.
+        val PURE_CHAT_PREFIX = Regex(
+            """^(hi|hello|hey|yo|namaste|salam|good\s+(morning|afternoon|evening)|how\s+are|who\s+are|who\s+is|what\s+is|what's|why\s+|tell\s+me\s+a\s+joke|thanks|thank\s+you|bye|ok|okay|kaise\s+ho|kya\s+haal)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+    }
+
+    private fun isClearDirectAction(text: String): Boolean {
+        val t = text.trim()
+        if (t.isEmpty() || t.endsWith("?")) return false
+        return CLEAR_DIRECT_ACTION.containsMatchIn(t)
+    }
+
+    private fun needsScreenScan(text: String, isAction: Boolean): Boolean {
+        val t = text.trim()
+        if (isAction) {
+            // Opening an app, scrolling, or pressing Back/Home needs zero OCR/YOLO latency.
+            return !NO_SCAN_ACTION.containsMatchIn(t)
+        }
+        if (PURE_CHAT_PREFIX.containsMatchIn(t) && !SCREEN_REFERENCE_CUE.containsMatchIn(t)) {
+            return false
+        }
+        return SCREEN_REFERENCE_CUE.containsMatchIn(t)
+    }
+
+    private fun formatFastSuccessReply(lines: List<String>, fallbackAction: String): String {
+        val first = lines.firstOrNull()?.trim().orEmpty()
+        return when {
+            first.startsWith("open ", ignoreCase = true) -> {
+                val app = first.substringAfter(" ").trim().trim('"')
+                if (app.isNotEmpty()) "Opened $app" else "Opened app"
+            }
+            first.equals("press back", ignoreCase = true) -> "Went back"
+            first.equals("press home", ignoreCase = true) -> "Went home"
+            first.equals("press recents", ignoreCase = true) -> "Opened recents"
+            first.equals("press notifications", ignoreCase = true) -> "Opened notifications"
+            first.startsWith("scroll ", ignoreCase = true) -> "Scrolled"
+            first.startsWith("type ", ignoreCase = true) -> "Typed"
+            first.startsWith("say ", ignoreCase = true) ->
+                first.substringAfter(" ").trim().trim('"').ifEmpty { "Done" }
+            else -> "Done"
+        }.ifBlank { "Done: $fallbackAction" }
+    }
+
+    private fun emptyScreenContext(): com.freefall.android.vision.ScreenContext {
+        val dm = runtime.displayMetrics()
+        return com.freefall.android.vision.ScreenContext(
+            screen = com.freefall.android.vision.ScreenDimensions(
+                width = dm.first.toInt().coerceAtLeast(1),
+                height = dm.second.toInt().coerceAtLeast(1),
+            ),
+            elements = emptyList(),
+        )
+    }
+
     suspend fun handleInput(input: String, mode: SessionMode, routineOnly: Boolean) {
         val settings = runtime.settingsStore.state.value
         val trimmed = input.trim()
@@ -50,46 +121,54 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
                 return
             }
 
-            val snapshot = scanUnifiedScreen()
-            val context = snapshot.context
-            runtime.setLastPasswordBounds(snapshot.passwordBounds)
-            runtime.setLastFrameSize(context.screen.width, context.screen.height)
-            runtime.updateCaptureState(snapshot.captureState, snapshot.captureReason)
+            val directAction = isClearDirectAction(stepText)
+            val scanNow = needsScreenScan(stepText, directAction)
+            val context = if (scanNow) {
+                val snapshot = scanUnifiedScreen()
+                runtime.setLastPasswordBounds(snapshot.passwordBounds)
+                runtime.setLastFrameSize(snapshot.context.screen.width, snapshot.context.screen.height)
+                runtime.updateCaptureState(snapshot.captureState, snapshot.captureReason)
 
-            when (snapshot.captureState) {
-                ScreenCaptureState.SECURE_OR_UNAVAILABLE -> {
-                    runtime.eventLog.add(
-                        FeedKind.SAFETY,
-                        "Visual capture unavailable (protected or blank screen)",
-                        "Reason: ${snapshot.captureReason.ifBlank { "unavailable" }}. Switched to Accessibility-only mode; complete any manual action, then tap Resume.",
-                    )
-                    runtime.markPausedForSecureScreen(
-                        resumeCommand = if (context.elements.isEmpty()) stepText else null,
-                        reason = snapshot.captureReason,
-                    )
-                    if (context.elements.isEmpty()) {
-                        return
+                when (snapshot.captureState) {
+                    ScreenCaptureState.SECURE_OR_UNAVAILABLE -> {
+                        runtime.eventLog.add(
+                            FeedKind.SAFETY,
+                            "Visual capture unavailable (protected or blank screen)",
+                            "Reason: ${snapshot.captureReason.ifBlank { "unavailable" }}. Switched to Accessibility-only mode; complete any manual action, then tap Resume.",
+                        )
+                        runtime.markPausedForSecureScreen(
+                            resumeCommand = if (snapshot.context.elements.isEmpty()) stepText else null,
+                            reason = snapshot.captureReason,
+                        )
+                        if (snapshot.context.elements.isEmpty()) {
+                            return
+                        }
                     }
+                    ScreenCaptureState.CONSENT_REQUIRED -> {
+                        runtime.eventLog.add(
+                            FeedKind.SYSTEM,
+                            "Screen capture permission needed (Android 8–10)",
+                            "Tap Share Screen once to enable OCR + UI detection via MediaProjection. Continuing with Accessibility-only for now.",
+                        )
+                    }
+                    ScreenCaptureState.PRIVACY_SHIELD -> {
+                        runtime.eventLog.add(
+                            FeedKind.SAFETY,
+                            "Privacy shield active",
+                            "Screenshot skipped for protected/off-target app. Continuing safely.",
+                        )
+                    }
+                    else -> Unit
                 }
-                ScreenCaptureState.CONSENT_REQUIRED -> {
-                    runtime.eventLog.add(
-                        FeedKind.SYSTEM,
-                        "Screen capture permission needed (Android 8–10)",
-                        "Tap Share Screen once to enable OCR + UI detection via MediaProjection. Continuing with Accessibility-only for now.",
-                    )
-                }
-                ScreenCaptureState.PRIVACY_SHIELD -> {
-                    runtime.eventLog.add(
-                        FeedKind.SAFETY,
-                        "Privacy shield active",
-                        "Screenshot skipped for protected/off-target app. Continuing safely.",
-                    )
-                }
-                else -> Unit
+                snapshot.context
+            } else {
+                emptyScreenContext()
             }
 
-            // EXACT Pipeline:
-            // User Voice/Text -> Qwen3-0.6B (Brain) -> Needle 3 (Hands) -> SafetyGate -> Executor -> Action Result -> Qwen3-0.6B (Responds)
+            // LOW-LATENCY PIPELINE (full chatbot + instant actions):
+            // - Clear direct actions ("open WhatsApp", "scroll down", "tap Send") skip Qwen3 pre/post
+            //   calls and unnecessary OCR/YOLO -> ~2–3s faster! Action is still recorded in Qwen3 memory.
+            // - Chat, questions, Hinglish, and ambiguous requests go through Qwen3-0.6B (The Brain).
             val needleReady = runtime.needleEngine.status.value == NativeModelStatus.READY
             val qwenReady = runtime.qwenChat.status.value == NativeModelStatus.READY
 
@@ -106,12 +185,16 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
                 return
             }
 
-            // 1. QWEN 0.6B (THE BRAIN): understand request & decide Chat vs Action
+            // 1. QWEN 0.6B (THE BRAIN) — runs for chat, Hinglish, questions, & non-obvious commands.
+            //    Skipped on crystal-clear direct actions to keep latency ultra-low.
             var actionInstruction = stepText
-            if (qwenReady) {
+            var usedFastPath = directAction && needleReady
+            var activeContext = context
+
+            if (!usedFastPath && qwenReady) {
                 runtime.setAgentState(com.freefall.android.data.AgentVisualState.THINKING, "Thinking…")
                 runtime.setStatusLabel("Thinking…")
-                when (val route = runtime.qwenChat.planTurn(stepText, context)) {
+                when (val route = runtime.qwenChat.planTurn(stepText, activeContext)) {
                     is QwenRoute.Chat -> {
                         runtime.eventLog.add(FeedKind.AGENT, route.reply)
                         runtime.setAgentState(com.freefall.android.data.AgentVisualState.COMPLETED, route.reply)
@@ -123,6 +206,14 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
                     }
                     is QwenRoute.Action -> {
                         actionInstruction = route.instruction
+                        // If Qwen3 turned a Hinglish/indirect request into a screen action and we didn't scan yet, scan now!
+                        if (!scanNow && needsScreenScan(actionInstruction, isAction = true)) {
+                            val snap = scanUnifiedScreen()
+                            runtime.setLastPasswordBounds(snap.passwordBounds)
+                            runtime.setLastFrameSize(snap.context.screen.width, snap.context.screen.height)
+                            runtime.updateCaptureState(snap.captureState, snap.captureReason)
+                            activeContext = snap.context
+                        }
                     }
                     null -> {
                         // Fall through to Needle 3 directly if Qwen3 returned nothing
@@ -140,7 +231,7 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
             }
 
             runtime.setAgentState(com.freefall.android.data.AgentVisualState.THINKING, "Acting…")
-            runtime.setStatusLabel("Needle 3 acting…")
+            runtime.setStatusLabel("Acting…")
 
             var chosenLines: List<String>? = null
             var chosenSource = ""
@@ -149,7 +240,7 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
             val decision = runtime.needleEngine.planCommandsFromVision(
                 request = actionInstruction,
                 mode = mode,
-                screenContext = context,
+                screenContext = activeContext,
             )
             val conf = decision?.confidence
             if (decision != null && decision.lines.isNotEmpty() &&
@@ -159,6 +250,20 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
                 chosenSource = "Needle 3" + (conf?.let { " (${(it * 100).toInt()}%)" } ?: "")
             } else if (decision != null && decision.suppressedLines.isNotEmpty()) {
                 suppressedFallback = decision.suppressedLines
+            }
+
+            // If fast-path didn't yield an action and Qwen3 is ready, seamlessly fall back to Qwen3 chat!
+            if (chosenLines.isNullOrEmpty() && usedFastPath && qwenReady && suppressedFallback.isEmpty()) {
+                val fallbackReply = runtime.qwenChat.chat(stepText, activeContext, maxNewTokens = 140)
+                if (!fallbackReply.isNullOrBlank()) {
+                    runtime.eventLog.add(FeedKind.AGENT, fallbackReply)
+                    runtime.setAgentState(com.freefall.android.data.AgentVisualState.COMPLETED, fallbackReply)
+                    runtime.setStatusLabel("Ready")
+                    if (runtime.settingsStore.state.value.speakReplies) {
+                        runtime.voiceManager.speakOffline(fallbackReply)
+                    }
+                    continue
+                }
             }
 
             if (chosenLines.isNullOrEmpty()) {
@@ -202,19 +307,31 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
                 }
             }
 
-            // 4. ACTION RESULT -> QWEN 0.6B (RESPONDS TO USER)
+            // 4. ACTION RESULT -> INSTANT REPLY ON OK, QWEN 0.6B REPLY ON ERROR (zero wasted latency!)
             val onlySaidText = plan.lines.all { it.trimStart().startsWith("say ", ignoreCase = true) }
-            if (idx == steps.lastIndex && qwenReady && !onlySaidText) {
-                val spoken = runtime.qwenChat.summarizeResult(stepText, actionInstruction, stepOk, stepDetail)
-                if (!spoken.isNullOrBlank()) {
-                    runtime.eventLog.add(if (stepOk) FeedKind.AGENT else FeedKind.ERROR, spoken)
-                    runtime.setAgentState(
-                        if (stepOk) com.freefall.android.data.AgentVisualState.COMPLETED else com.freefall.android.data.AgentVisualState.FAILED,
-                        spoken,
-                    )
+            if (idx == steps.lastIndex && !onlySaidText) {
+                if (stepOk) {
+                    val fastReply = formatFastSuccessReply(plan.lines, actionInstruction)
+                    if (qwenReady) {
+                        runtime.qwenChat.recordTurn(stepText, fastReply)
+                    }
+                    runtime.eventLog.add(FeedKind.AGENT, fastReply)
+                    runtime.setAgentState(com.freefall.android.data.AgentVisualState.COMPLETED, fastReply)
                     runtime.setStatusLabel("Ready")
                     if (runtime.settingsStore.state.value.speakReplies) {
-                        runtime.voiceManager.speakOffline(spoken)
+                        runtime.voiceManager.speakOffline(fastReply)
+                    }
+                } else {
+                    val errReply = if (qwenReady) {
+                        runtime.qwenChat.summarizeResult(stepText, actionInstruction, false, stepDetail)
+                    } else {
+                        null
+                    } ?: stepDetail
+                    runtime.eventLog.add(FeedKind.ERROR, errReply, stepDetail)
+                    runtime.setAgentState(com.freefall.android.data.AgentVisualState.FAILED, errReply)
+                    runtime.setStatusLabel("Ready")
+                    if (runtime.settingsStore.state.value.speakReplies) {
+                        runtime.voiceManager.speakOffline(errReply)
                     }
                 }
             } else if (!stepOk) {

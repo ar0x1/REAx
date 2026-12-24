@@ -118,7 +118,7 @@ class QwenChatEngine {
     suspend fun planTurn(
         userMessage: String,
         screenContext: ScreenContext? = null,
-        maxNewTokens: Int = 180,
+        maxNewTokens: Int = 140,
     ): QwenRoute? = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (_status.value != NativeModelStatus.READY) return@withContext null
