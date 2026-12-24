@@ -3,14 +3,8 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Pure obsidian graphite backing -->
+    <!-- Pure black obsidian background matching the official ARQ0N mark -->
     <path
-        android:fillColor="#0B0C0E"
+        android:fillColor="#000000"
         android:pathData="M0,0h108v108h-108z" />
-    <!-- Subtle architectural corner registration lines -->
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M18,28 L18,18 L28,18 M80,18 L90,18 L90,28 M90,80 L90,90 L80,90 M28,90 L18,90 L18,80"
-        android:strokeWidth="1.2"
-        android:strokeColor="#22262B" />
 </vector>

@@ -10,6 +10,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,19 +54,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.freefall.android.R
 import com.freefall.android.data.AgentVisualState
 import com.freefall.android.ui.theme.Arq0nMotion
 import com.freefall.android.ui.theme.Arq0nRadii
@@ -73,63 +73,24 @@ import com.freefall.android.ui.theme.Arq0nSpacing
 import com.freefall.android.ui.theme.Arq0nTokens
 
 /**
- * Original geometric ARQ0N brand mark:
- * chamfered octagon frame + zero-core aperture + diagonal Q0 vector cut.
+ * Official ARQ0N celestial star + orbital ring brand mark (`res/drawable-nodpi/ic_arq0n_logo.png`).
  */
 @Composable
 fun Arq0nMark(
     modifier: Modifier = Modifier,
     size: Dp = 28.dp,
-    primaryColor: Color = Arq0nTokens.colors.textPrimary,
-    accentColor: Color = Arq0nTokens.colors.accent,
+    @Suppress("UNUSED_PARAMETER") primaryColor: Color = Arq0nTokens.colors.textPrimary,
+    @Suppress("UNUSED_PARAMETER") accentColor: Color = Arq0nTokens.colors.accent,
 ) {
-    Canvas(modifier = modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val strokeOuter = w * 0.085f
-        val strokeInner = w * 0.068f
-        val pad = w * 0.12f
-        val cut = (w - 2 * pad) * 0.25f
-
-        val octagon = Path().apply {
-            moveTo(pad + cut, pad)
-            lineTo(w - pad - cut, pad)
-            lineTo(w - pad, pad + cut)
-            lineTo(w - pad, h - pad - cut)
-            lineTo(w - pad - cut, h - pad)
-            lineTo(pad + cut, h - pad)
-            lineTo(pad, h - pad - cut)
-            lineTo(pad, pad + cut)
-            close()
-        }
-        drawPath(
-            path = octagon,
-            color = primaryColor,
-            style = Stroke(width = strokeOuter, join = StrokeJoin.Miter),
-        )
-
-        val innerPad = w * 0.34f
-        drawRect(
-            color = accentColor,
-            topLeft = Offset(innerPad, innerPad),
-            size = Size(w - 2 * innerPad, h - 2 * innerPad),
-            style = Stroke(width = strokeInner, join = StrokeJoin.Miter),
-        )
-
-        drawLine(
-            color = accentColor,
-            start = Offset(w * 0.56f, h * 0.56f),
-            end = Offset(w * 0.80f, h * 0.80f),
-            strokeWidth = strokeOuter * 0.92f,
-            cap = StrokeCap.Square,
-        )
-
-        drawCircle(
-            color = primaryColor,
-            radius = w * 0.048f,
-            center = Offset(w * 0.5f, h * 0.5f),
-        )
-    }
+    Image(
+        painter = painterResource(id = R.drawable.ic_arq0n_logo),
+        contentDescription = "ARQ0N logo",
+        contentScale = ContentScale.Crop,
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(Arq0nRadii.sm))
+            .background(Color.Black),
+    )
 }
 
 @Composable
@@ -449,34 +410,38 @@ fun Arq0nAgentStateOrb(
 }
 
 /**
- * Minimal cold-start ARQ0N splash overlay (fades cleanly into the control centre).
+ * Minimal cold-start ARQ0N splash overlay showcasing the official logo on pure obsidian black.
  */
 @Composable
 fun Arq0nSplashOverlay(alpha: Float) {
-    val c = Arq0nTokens.colors
     Box(
         modifier = Modifier
             .fillMaxSize()
             .alpha(alpha)
-            .background(c.canvas),
+            .background(Color.Black),
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Arq0nMark(size = 76.dp, primaryColor = c.textPrimary, accentColor = c.accent)
-            Spacer(Modifier.height(20.dp))
+            Image(
+                painter = painterResource(id = R.drawable.ic_arq0n_logo),
+                contentDescription = "ARQ0N",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(168.dp),
+            )
+            Spacer(Modifier.height(14.dp))
             Text(
                 text = "ARQ0N",
                 style = MaterialTheme.typography.headlineMedium.copy(
-                    letterSpacing = 6.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 8.sp,
+                    fontWeight = FontWeight.Medium,
                 ),
-                color = c.textPrimary,
+                color = Color(0xFFF4F5F6),
             )
             Spacer(Modifier.height(6.dp))
             Text(
                 text = "BY AR0X",
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 3.sp),
-                color = c.textMuted,
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 3.5.sp),
+                color = Color(0xFF6B7280),
             )
         }
     }
