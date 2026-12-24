@@ -109,10 +109,6 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
             if (handled || routineOnly) return
         }
 
-        val apps = runtime.loadLaunchableApps().map {
-            OnDevicePlanner.AppCandidate(it.packageName, it.label)
-        }
-
         val steps = OnDevicePlanner.splitSteps(trimmed)
         for ((idx, stepText) in steps.withIndex()) {
             if (runtime.emergencyStopped.value) {
@@ -343,7 +339,7 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
             }
 
             if (plan.needsRescanAfter && idx < steps.lastIndex) {
-                delay(700L)
+                delay(500L)
             }
         }
 

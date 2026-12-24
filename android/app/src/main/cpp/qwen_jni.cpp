@@ -24,6 +24,7 @@ llama_model* g_model = nullptr;
 llama_context* g_ctx = nullptr;
 const llama_vocab* g_vocab = nullptr;
 llama_batch_ext* g_batch = nullptr;
+std::vector<llama_token> g_last_tokens;
 std::string g_loaded_path;
 int g_loaded_ctx_size = 0;
 bool g_backend_initialized = false;
@@ -38,6 +39,7 @@ void free_context_locked() {
         llama_free(g_ctx);
         g_ctx = nullptr;
     }
+    g_last_tokens.clear();
     g_loaded_ctx_size = 0;
 }
 
@@ -54,8 +56,9 @@ void free_all_locked() {
 int pick_threads(int requested) {
     if (requested > 0) return std::max(1, std::min(8, requested));
     long cores = sysconf(_SC_NPROCESSORS_ONLN);
-    int n = static_cast<int>(cores) - 2;
-    return std::max(2, std::min(4, n));
+    if (cores >= 8) return 4; // typical ARM64 big.LITTLE: stay on performance cluster
+    if (cores >= 6) return 3;
+    return std::max(2, static_cast<int>(cores) - 1);
 }
 
 std::vector<llama_token> tokenize_text(const llama_vocab* vocab, const std::string& text) {
@@ -222,7 +225,7 @@ Java_com_freefall_android_service_QwenChatEngine_nativeLoad(
     cparams.n_batch = BATCH_CHUNK;
     cparams.n_ubatch = BATCH_CHUNK;
     cparams.n_threads = n_threads;
-    cparams.n_threads_batch = n_threads;
+    cparams.n_threads_batch = std::min(6, std::max(n_threads, static_cast<int>(sysconf(_SC_NPROCESSORS_ONLN)) - 2));
 
     g_ctx = llama_init_from_model(g_model, cparams);
     if (!g_ctx) {
@@ -259,8 +262,6 @@ Java_com_freefall_android_service_QwenChatEngine_nativeGenerate(
     std::string text(cPrompt ? cPrompt : "");
     if (cPrompt) env->ReleaseStringUTFChars(prompt, cPrompt);
 
-    llama_memory_clear(llama_get_memory(g_ctx), false);
-
     auto tokens = tokenize_text(g_vocab, text);
     if (tokens.empty()) {
         return env->NewStringUTF("ERROR: Empty tokenized prompt");
@@ -273,9 +274,29 @@ Java_com_freefall_android_service_QwenChatEngine_nativeGenerate(
         tokens.erase(tokens.begin(), tokens.begin() + (tokens.size() - max_prompt_tokens));
     }
 
-    if (!decode_tokens(g_ctx, g_batch, tokens, 0)) {
+    // KV-cache prefix reuse: skip re-decoding unchanged system prompt & earlier chat turns.
+    size_t lcp = 0;
+    const size_t max_lcp = std::min(g_last_tokens.size(), tokens.size());
+    while (lcp < max_lcp && g_last_tokens[lcp] == tokens[lcp]) {
+        lcp++;
+    }
+    // Always evaluate at least the final token so logits are fresh for sampling.
+    if (lcp >= tokens.size()) {
+        lcp = tokens.size() - 1;
+    }
+
+    llama_memory_t mem = llama_get_memory(g_ctx);
+    if (lcp == 0 || !llama_memory_seq_rm(mem, 0, static_cast<llama_pos>(lcp), -1)) {
+        llama_memory_clear(mem, false);
+        lcp = 0;
+    }
+
+    std::vector<llama_token> tail(tokens.begin() + static_cast<std::ptrdiff_t>(lcp), tokens.end());
+    if (!decode_tokens(g_ctx, g_batch, tail, static_cast<llama_pos>(lcp))) {
+        g_last_tokens.clear();
         return env->NewStringUTF("ERROR: Prompt decode failed");
     }
+    g_last_tokens = tokens;
 
     llama_sampler_chain_params sparams = llama_sampler_chain_default_params();
     llama_sampler* smpl = llama_sampler_chain_init(sparams);
@@ -298,6 +319,7 @@ Java_com_freefall_android_service_QwenChatEngine_nativeGenerate(
             break;
         }
         result += piece;
+        g_last_tokens.push_back(id);
 
         llama_batch_ext_clear(g_batch);
         const int32_t idx = llama_batch_ext_add_token(g_batch, 0, id);
@@ -305,6 +327,7 @@ Java_com_freefall_android_service_QwenChatEngine_nativeGenerate(
         llama_batch_ext_set_pos(g_batch, idx, &pos);
         llama_batch_ext_set_output_logits(g_batch, idx, true);
         if (llama_process(g_ctx, LLAMA_PROCESS_TYPE_DECODE, g_batch) != 0) {
+            g_last_tokens.clear();
             break;
         }
         pos++;

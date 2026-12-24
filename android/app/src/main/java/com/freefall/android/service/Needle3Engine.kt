@@ -244,9 +244,9 @@ class Needle3Engine {
                 initializedSize = sizeKey
             }
 
-            val summary = ScreenContextBuilder.toCompactPrompt(screenContext, maxItems = 30)
+            val summary = ScreenContextBuilder.toCompactPrompt(screenContext, maxItems = 24)
             val prompt = "Request: $request\nScreen elements:\n$summary"
-            val raw = runCatching { nativeComplete(prompt, 384) }.getOrNull() ?: return@withContext null
+            val raw = runCatching { nativeComplete(prompt, 192) }.getOrNull() ?: return@withContext null
 
             parseDecision(raw, w, h)
         }

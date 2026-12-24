@@ -68,7 +68,7 @@ class QwenChatEngine {
     suspend fun loadModel(
         modelPath: String,
         contextSize: Int = DEFAULT_CONTEXT_SIZE,
-        threads: Int = 4,
+        threads: Int = 0, // 0 = auto-tune for ARM64 big.LITTLE cores
     ): Result<Unit> = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (!libLoaded) {
