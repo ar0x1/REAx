@@ -1,0 +1,70 @@
+name: Android Build & Test
+
+on:
+  push:
+    branches:
+      - "**"
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+      - "tools/export_android_ui_detector.py"
+  pull_request:
+    paths:
+      - "android/**"
+  workflow_dispatch:
+    inputs:
+      fetch_ui_detector:
+        description: "Download & convert yasirfaizahmed/android_ui_detection_yolov8 to TFLite asset before building"
+        type: boolean
+        default: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python (for YOLOv8 LiteRT export)
+        if: ${{ inputs.fetch_ui_detector != false }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Export & bundle real YOLOv8 Android UI detector
+        if: ${{ inputs.fetch_ui_detector != false }}
+        continue-on-error: true
+        run: |
+          if [ ! -f android/app/src/main/assets/android_ui_detection_yolov8.tflite ]; then
+            pip install --no-cache-dir huggingface_hub ultralytics litert-torch ai-edge-litert numpy
+            python3 tools/export_android_ui_detector.py --imgsz 640 --quant none
+          else
+            echo "Bundled UI detector already present."
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Run unit tests
+        working-directory: android
+        run: gradle testDebugUnitTest --no-daemon
+
+      - name: Assemble debug APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: freefall-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk

@@ -1,0 +1,418 @@
+package com.freefall.android.data
+
+import android.app.Application
+import android.content.Context
+import android.content.pm.PackageManager
+import android.provider.Settings
+import com.freefall.android.protocol.ConfirmRequest
+import com.freefall.android.protocol.DisplayInfo
+import com.freefall.android.protocol.ParsedCommand
+import com.freefall.android.protocol.RoutinePlan
+import com.freefall.android.protocol.SafetyGate
+import com.freefall.android.protocol.SessionMode
+import com.freefall.android.service.FreefallAccessibilityService
+import com.freefall.android.service.FreefallSessionClient
+import com.freefall.android.service.InstalledModel
+import com.freefall.android.service.NativeLlmEngine
+import com.freefall.android.service.NativeModelManager
+import com.freefall.android.service.OnDeviceBrainEngine
+import com.freefall.android.service.OverlayCompanionService
+import com.freefall.android.service.ScreenCaptureService
+import com.freefall.android.service.VoiceAudioManager
+import com.freefall.android.vision.ScreenCaptureState
+import com.freefall.android.vision.VisionAutomationCoordinator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+data class InstalledAppItem(
+    val packageName: String,
+    val label: String,
+)
+
+enum class ConnectionStatus {
+    DISCONNECTED,
+    CONNECTING,
+    CONNECTED,
+    DEMO,
+    ERROR,
+}
+
+data class OverlayShape(
+    val id: String,
+    val command: ParsedCommand.Draw,
+    val frameWidth: Int,
+    val frameHeight: Int,
+    val createdAtMs: Long = System.currentTimeMillis(),
+)
+
+/**
+ * Central runtime state shared across Compose UI and Android system services.
+ */
+class FreefallRuntime(private val app: Application) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    val settingsStore = SettingsStore(app)
+    val routinesStore = RoutinesStore(app)
+    val eventLog = SessionEventLog()
+
+    private val _connectionStatus = MutableStateFlow(ConnectionStatus.DISCONNECTED)
+    val connectionStatus: StateFlow<ConnectionStatus> = _connectionStatus.asStateFlow()
+
+    private val _statusLabel = MutableStateFlow("Ready")
+    val statusLabel: StateFlow<String> = _statusLabel.asStateFlow()
+
+    private val _emergencyStopped = MutableStateFlow(false)
+    val emergencyStopped: StateFlow<Boolean> = _emergencyStopped.asStateFlow()
+
+    private val _accessibilityEnabled = MutableStateFlow(false)
+    val accessibilityEnabled: StateFlow<Boolean> = _accessibilityEnabled.asStateFlow()
+
+    private val _overlayEnabled = MutableStateFlow(false)
+    val overlayEnabled: StateFlow<Boolean> = _overlayEnabled.asStateFlow()
+
+    private val _captureRunning = MutableStateFlow(false)
+    val captureRunning: StateFlow<Boolean> = _captureRunning.asStateFlow()
+
+    private val _recordingVoice = MutableStateFlow(false)
+    val recordingVoice: StateFlow<Boolean> = _recordingVoice.asStateFlow()
+
+    private val _activeConfirm = MutableStateFlow<ConfirmRequest?>(null)
+    val activeConfirm: StateFlow<ConfirmRequest?> = _activeConfirm.asStateFlow()
+
+    private val _overlayShapes = MutableStateFlow<List<OverlayShape>>(emptyList())
+    val overlayShapes: StateFlow<List<OverlayShape>> = _overlayShapes.asStateFlow()
+
+    private val _answerCard = MutableStateFlow<String?>(null)
+    val answerCard: StateFlow<String?> = _answerCard.asStateFlow()
+
+    private val _brainInfo = MutableStateFlow<String?>("Fully Offline (On-Device)")
+    val brainInfo: StateFlow<String?> = _brainInfo.asStateFlow()
+
+    private val _lastFrameSize = MutableStateFlow(Pair(1080, 2400))
+    val lastFrameSize: StateFlow<Pair<Int, Int>> = _lastFrameSize.asStateFlow()
+
+    private val _lastPasswordBounds = MutableStateFlow<List<SafetyGate.Bounds>>(emptyList())
+    val lastPasswordBounds: StateFlow<List<SafetyGate.Bounds>> = _lastPasswordBounds.asStateFlow()
+
+    private val _lastCaptureState = MutableStateFlow(ScreenCaptureState.OK)
+    val lastCaptureState: StateFlow<ScreenCaptureState> = _lastCaptureState.asStateFlow()
+
+    private val _lastCaptureReason = MutableStateFlow("")
+    val lastCaptureReason: StateFlow<String> = _lastCaptureReason.asStateFlow()
+
+    private val _pausedForSecureScreen = MutableStateFlow(false)
+    val pausedForSecureScreen: StateFlow<Boolean> = _pausedForSecureScreen.asStateFlow()
+
+    private var pendingResumeCommand: String? = null
+    private var activeInputJob: Job? = null
+
+    val sessionClient = FreefallSessionClient(app, this)
+    val modelManager = NativeModelManager(app)
+    val nativeLlm = NativeLlmEngine(app)
+    val visionCoordinator = VisionAutomationCoordinator(app)
+    val offlineBrain = OnDeviceBrainEngine(this)
+    val voiceManager = VoiceAudioManager(app, this)
+
+    fun setLastPasswordBounds(bounds: List<SafetyGate.Bounds>) {
+        _lastPasswordBounds.value = bounds
+    }
+
+    fun updateCaptureState(state: ScreenCaptureState, reason: String) {
+        _lastCaptureState.value = state
+        _lastCaptureReason.value = reason
+    }
+
+    fun markPausedForSecureScreen(resumeCommand: String?, reason: String) {
+        pendingResumeCommand = resumeCommand
+        _pausedForSecureScreen.value = true
+        _lastCaptureState.value = ScreenCaptureState.SECURE_OR_UNAVAILABLE
+        _lastCaptureReason.value = reason
+        setStatusLabel("Protected screen (Accessibility-only)")
+    }
+
+    fun resumeAfterManualAction() {
+        val next = pendingResumeCommand
+        pendingResumeCommand = null
+        _pausedForSecureScreen.value = false
+        setStatusLabel("Resuming…")
+        eventLog.add(FeedKind.SYSTEM, "Resumed after manual action", next ?: "Ready for next command.")
+        if (!next.isNullOrBlank()) {
+            sendTextCommand(next)
+        }
+    }
+
+    fun resetVisionDetectorToBundled() {
+        scope.launch {
+            visionCoordinator.detectionManager.resetToBundled(
+                preferGpu = settingsStore.state.value.useGpuBackend
+            )
+            eventLog.add(
+                FeedKind.SYSTEM,
+                "UI detector reset",
+                visionCoordinator.detectionManager.statusDetail.value,
+            )
+        }
+    }
+
+    fun importVisionDetector(uri: android.net.Uri) {
+        scope.launch {
+            eventLog.add(FeedKind.SYSTEM, "Importing UI detector…", "Storing .tflite model locally.")
+            visionCoordinator.detectionManager
+                .importModelFromUri(uri, preferGpu = settingsStore.state.value.useGpuBackend)
+                .onSuccess { name ->
+                    eventLog.add(FeedKind.SYSTEM, "UI detector ready", name)
+                }
+                .onFailure { err ->
+                    eventLog.add(FeedKind.ERROR, "UI detector import failed", err.message ?: "invalid .tflite file")
+                }
+        }
+    }
+
+    fun importAndLoadModel(uri: android.net.Uri) {
+        scope.launch {
+            eventLog.add(FeedKind.SYSTEM, "Importing model…", "Copying file into private app storage.")
+            val result = modelManager.importFromUri(uri)
+            result.onSuccess { model ->
+                eventLog.add(FeedKind.SYSTEM, "Imported ${model.fileName}", model.sizeLabel)
+                loadNativeModel(model)
+            }.onFailure { err ->
+                eventLog.add(FeedKind.ERROR, "Model import failed", err.message ?: "unknown error")
+            }
+        }
+    }
+
+    fun loadNativeModel(model: InstalledModel) {
+        settingsStore.update {
+            it.copy(
+                engineMode = BrainEngineMode.NATIVE_LLM,
+                selectedModelPath = model.path,
+                selectedModelName = model.fileName,
+            )
+        }
+        scope.launch {
+            val useGpu = settingsStore.state.value.useGpuBackend
+            setStatusLabel("Loading model…")
+            nativeLlm.loadModel(model.path, useGpu)
+                .onSuccess {
+                    setConnectionState(ConnectionStatus.DEMO, "Native: ${model.fileName}")
+                    setStatusLabel("Model ready")
+                    eventLog.add(FeedKind.SYSTEM, "Native model ready", "${model.fileName} (${if (useGpu) "GPU" else "CPU"})")
+                }
+                .onFailure { err ->
+                    setStatusLabel("Offline ready")
+                    eventLog.add(FeedKind.ERROR, "Model load failed", err.message ?: "Try CPU backend or a smaller model.")
+                }
+        }
+    }
+
+    fun deleteNativeModel(model: InstalledModel) {
+        scope.launch {
+            if (settingsStore.state.value.selectedModelPath == model.path) {
+                nativeLlm.unload()
+                settingsStore.update {
+                    it.copy(
+                        selectedModelPath = null,
+                        selectedModelName = null,
+                        engineMode = BrainEngineMode.ON_DEVICE,
+                    )
+                }
+            }
+            modelManager.deleteModel(model)
+            eventLog.add(FeedKind.SYSTEM, "Deleted ${model.fileName}")
+        }
+    }
+
+    fun refreshPermissions() {
+        _accessibilityEnabled.value = FreefallAccessibilityService.instance != null
+        _overlayEnabled.value = Settings.canDrawOverlays(app)
+        _captureRunning.value = ScreenCaptureService.isRunning
+    }
+
+    fun setConnectionState(status: ConnectionStatus, info: String? = null) {
+        _connectionStatus.value = status
+        if (info != null) _brainInfo.value = info
+    }
+
+    fun setStatusLabel(label: String) {
+        _statusLabel.value = label
+        OverlayCompanionService.instance?.updatePill(label, _emergencyStopped.value)
+    }
+
+    fun setCaptureRunning(running: Boolean) {
+        _captureRunning.value = running
+    }
+
+    fun setRecordingVoice(recording: Boolean) {
+        _recordingVoice.value = recording
+    }
+
+    fun setLastFrameSize(w: Int, h: Int) {
+        _lastFrameSize.value = Pair(w, h)
+    }
+
+    fun setActiveConfirm(req: ConfirmRequest?) {
+        _activeConfirm.value = req
+        OverlayCompanionService.instance?.showConfirm(req)
+    }
+
+    fun addOverlayShape(shape: OverlayShape) {
+        val current = _overlayShapes.value.filterNot {
+            shape.command.id != null && it.command.id == shape.command.id
+        }
+        _overlayShapes.value = (current + shape).takeLast(24)
+        OverlayCompanionService.instance?.invalidateDrawings()
+    }
+
+    fun eraseOverlay(id: String?) {
+        _overlayShapes.value = if (id == null) emptyList() else _overlayShapes.value.filterNot { it.command.id == id }
+        if (id == null) _answerCard.value = null
+        OverlayCompanionService.instance?.invalidateDrawings()
+    }
+
+    fun showAnswerCard(text: String?) {
+        _answerCard.value = text
+        OverlayCompanionService.instance?.invalidateDrawings()
+    }
+
+    fun displayMetrics(): Pair<Double, Double> {
+        val dm = app.resources.displayMetrics
+        return Pair(dm.widthPixels.toDouble(), dm.heightPixels.toDouble())
+    }
+
+    fun currentDisplayInfo(): DisplayInfo {
+        val dm = app.resources.displayMetrics
+        return DisplayInfo(
+            id = 0,
+            widthPt = dm.widthPixels.toDouble(),
+            heightPt = dm.heightPixels.toDouble(),
+            scale = dm.density.toDouble(),
+            origin = listOf(0.0, 0.0),
+        )
+    }
+
+    fun connectOrStartDemo() {
+        _emergencyStopped.value = false
+        val settings = settingsStore.state.value
+        when (settings.engineMode) {
+            BrainEngineMode.ON_DEVICE -> {
+                sessionClient.disconnect()
+                setConnectionState(ConnectionStatus.DEMO, "Fully Offline (On-Device)")
+                setStatusLabel("Offline ready")
+                eventLog.add(
+                    FeedKind.SYSTEM,
+                    "Fully Offline mode active",
+                    "Zero internet, zero server. Reads live Accessibility elements directly on-device.",
+                )
+            }
+            BrainEngineMode.NATIVE_LLM -> {
+                sessionClient.disconnect()
+                val path = settings.selectedModelPath
+                val name = settings.selectedModelName
+                if (!path.isNullOrBlank() && !name.isNullOrBlank()) {
+                    setConnectionState(ConnectionStatus.DEMO, "Native: $name")
+                    scope.launch {
+                        nativeLlm.loadModel(path, settings.useGpuBackend)
+                    }
+                } else {
+                    setConnectionState(ConnectionStatus.DEMO, "Native Model (none imported)")
+                    setStatusLabel("Import a model")
+                    eventLog.add(
+                        FeedKind.SYSTEM,
+                        "No native model imported yet",
+                        "Open Settings → Native Model to import a small .litertlm file.",
+                    )
+                }
+            }
+            BrainEngineMode.REMOTE_BRAIN -> {
+                sessionClient.connect(settings.brainUrl)
+            }
+        }
+    }
+
+    fun disconnect() {
+        sessionClient.disconnect()
+        setConnectionState(ConnectionStatus.DISCONNECTED, "Disconnected")
+        setStatusLabel("Disconnected")
+    }
+
+    fun sendTextCommand(text: String, routineOnly: Boolean = false, spoken: Boolean = false) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        _emergencyStopped.value = false
+        eventLog.add(FeedKind.USER, trimmed, if (spoken) "spoken" else if (routineOnly) "routine" else "typed")
+
+        val settings = settingsStore.state.value
+        if (settings.offlineDemo) {
+            activeInputJob?.cancel()
+            visionCoordinator.changeDetector.bumpGeneration()
+            activeInputJob = scope.launch {
+                offlineBrain.handleInput(trimmed, settings.mode, routineOnly)
+            }
+        } else {
+            if (_connectionStatus.value != ConnectionStatus.CONNECTED) {
+                sessionClient.connect(settings.brainUrl)
+            }
+            sessionClient.sendInputText(trimmed, routineOnly = routineOnly, spoken = spoken)
+        }
+    }
+
+    fun replyConfirm(confirmId: String, approved: Boolean) {
+        _activeConfirm.value = null
+        OverlayCompanionService.instance?.showConfirm(null)
+        eventLog.add(FeedKind.SAFETY, if (approved) "Confirmed action" else "Denied action", confirmId)
+        if (!settingsStore.state.value.offlineDemo) {
+            sessionClient.sendConfirmReply(confirmId, approved)
+        }
+    }
+
+    fun triggerEmergencyStop(scopeName: String = "escape") {
+        _emergencyStopped.value = true
+        eraseOverlay(null)
+        setActiveConfirm(null)
+        voiceManager.stopRecording(emitEnd = false)
+        setStatusLabel("STOPPED")
+        eventLog.add(FeedKind.SAFETY, "Emergency STOP ($scopeName)", "All drawings cleared and actions halted.")
+        if (!settingsStore.state.value.offlineDemo) {
+            sessionClient.sendInputNack(scopeName)
+            sessionClient.sendDrawEvent(kind = "cleared", by = "user")
+        }
+    }
+
+    fun clearEmergencyStop() {
+        _emergencyStopped.value = false
+        setStatusLabel("Ready")
+    }
+
+    fun selectMode(mode: SessionMode) {
+        settingsStore.update { it.copy(mode = mode) }
+        eventLog.add(FeedKind.SYSTEM, "Mode: ${mode.label}", mode.description)
+        if (_connectionStatus.value == ConnectionStatus.CONNECTED) {
+            sessionClient.reconnectWithCurrentSettings()
+        }
+    }
+
+    fun loadLaunchableApps(): List<InstalledAppItem> {
+        val pm = app.packageManager
+        val intent = android.content.Intent(android.content.Intent.ACTION_MAIN).apply {
+            addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+        }
+        return runCatching {
+            pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+                .map {
+                    InstalledAppItem(
+                        packageName = it.activityInfo.packageName,
+                        label = it.loadLabel(pm).toString(),
+                    )
+                }
+                .filterNot { it.packageName == app.packageName }
+                .distinctBy { it.packageName }
+                .sortedBy { it.label.lowercase() }
+        }.getOrDefault(emptyList())
+    }
+}

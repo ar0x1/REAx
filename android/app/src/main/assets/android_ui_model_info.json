@@ -1,0 +1,25 @@
+{
+  "model_id": "yasirfaizahmed/android_ui_detection_yolov8",
+  "source_url": "https://huggingface.co/yasirfaizahmed/android_ui_detection_yolov8",
+  "base_model": "Ultralytics/YOLOv8 (yolov8n.pt)",
+  "asset_file": "android_ui_detection_yolov8.tflite",
+  "labels_file": "android_ui_labels.txt",
+  "num_classes": 21,
+  "input_width": 640,
+  "input_height": 640,
+  "input_channels": 3,
+  "input_layout": "NHWC",
+  "input_dtype": "float32",
+  "normalize_mean": 0.0,
+  "normalize_std": 255.0,
+  "use_letterbox": true,
+  "output_layout": "auto",
+  "supported_output_layouts": [
+    "nms_xyxy_score_cls",
+    "yolov8_raw_transposed",
+    "yolov8_raw_row_major"
+  ],
+  "license_card": "apache-2.0",
+  "upstream_notice": "Based on Ultralytics YOLOv8 (yolov8n.pt). Review Ultralytics AGPL-3.0 / Enterprise licensing before commercial distribution.",
+  "notes": "Place the verified exported android_ui_detection_yolov8.tflite file in android/app/src/main/assets/ using tools/export_android_ui_detector.py. Do not commit fake or placeholder weights."
+}
