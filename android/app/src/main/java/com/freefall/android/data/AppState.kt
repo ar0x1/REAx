@@ -133,6 +133,7 @@ class FreefallRuntime(private val app: Application) {
 
     private var pendingResumeCommand: String? = null
     private var activeInputJob: Job? = null
+    private var autoSetupTriggered = false
 
     val sessionClient = FreefallSessionClient(app, this)
     val modelManager = NativeModelManager(app)
@@ -399,15 +400,25 @@ class FreefallRuntime(private val app: Application) {
         val needleInstalled = modelManager.getInstalled(Arq0nModelId.NEEDLE_3)
         val gemmaInstalled = modelManager.getInstalled(Arq0nModelId.FUNCTION_GEMMA)
 
-        if (needleInstalled == null && gemmaInstalled == null) {
-            updateActiveBrainLabel()
-            return
-        }
+        val shouldAutoDownload = !autoSetupTriggered
+        autoSetupTriggered = true
 
         scope.launch {
+            // 1. Auto-load or auto-download Needle 3 (primary, 35 MB)
             if (needleInstalled != null) {
                 needleEngine.loadModel(needleInstalled.path)
+            } else if (shouldAutoDownload) {
+                setStatusLabel("Setting up Needle 3…")
+                setAgentState(AgentVisualState.PROCESSING, "Setting up Needle 3 (35 MB)…")
+                modelManager.downloadModel(Arq0nModelId.NEEDLE_3)
+                    .onSuccess { model ->
+                        needleEngine.loadModel(model.path)
+                        updateActiveBrainLabel()
+                    }
             }
+            updateActiveBrainLabel()
+
+            // 2. Auto-load or auto-download FunctionGemma 270M (fallback, 271 MB) sequentially
             if (gemmaInstalled != null) {
                 settingsStore.update {
                     it.copy(
@@ -417,8 +428,33 @@ class FreefallRuntime(private val app: Application) {
                     )
                 }
                 nativeLlm.loadModel(gemmaInstalled.path, settings.useGpuBackend)
+            } else if (shouldAutoDownload) {
+                val needleReady = needleEngine.status.value == com.freefall.android.service.NativeModelStatus.READY
+                setStatusLabel(if (needleReady) "Ready • downloading backup…" else "Setting up FunctionGemma…")
+                if (!needleReady) {
+                    setAgentState(AgentVisualState.PROCESSING, "Setting up FunctionGemma (271 MB)…")
+                }
+                modelManager.downloadModel(Arq0nModelId.FUNCTION_GEMMA)
+                    .onSuccess { model ->
+                        settingsStore.update {
+                            it.copy(
+                                engineMode = BrainEngineMode.NATIVE_LLM,
+                                selectedModelPath = model.path,
+                                selectedModelName = model.id.displayName,
+                            )
+                        }
+                        nativeLlm.loadModel(model.path, settings.useGpuBackend)
+                    }
             }
             updateActiveBrainLabel()
+            if (agentState.value == AgentVisualState.PROCESSING) {
+                val anyReady = needleEngine.status.value == com.freefall.android.service.NativeModelStatus.READY ||
+                    nativeLlm.status.value == com.freefall.android.service.NativeModelStatus.READY
+                setAgentState(
+                    if (anyReady) AgentVisualState.IDLE else AgentVisualState.FAILED,
+                    if (anyReady) "Tap the orb to speak" else "Check internet to finish setup",
+                )
+            }
         }
     }
 
