@@ -65,7 +65,6 @@ import com.freefall.android.ui.components.Arq0nListRow
 import com.freefall.android.ui.components.Arq0nMark
 import com.freefall.android.ui.components.Arq0nPanel
 import com.freefall.android.ui.components.Arq0nPrimaryButton
-import com.freefall.android.ui.components.Arq0nSecondaryButton
 import com.freefall.android.ui.components.Arq0nSectionLabel
 import com.freefall.android.ui.components.Arq0nStatusPill
 import com.freefall.android.ui.components.Arq0nToggleRow
@@ -442,22 +441,18 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text("UI detector", style = MaterialTheme.typography.bodyMedium)
-                    Arq0nStatusPill(
-                        label = visionDetectorStatus.name.lowercase().replaceFirstChar { it.uppercase() },
-                        dotColor = if (visionDetectorStatus == VisionDetectorStatus.READY) c.success else c.warning,
-                    )
-                }
-                Text(visionDetectorDetail, style = MaterialTheme.typography.bodySmall, color = c.textMuted)
-                Arq0nSecondaryButton(
-                    text = "Import .tflite model",
-                    onClick = onImportVisionDetector,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (visionDetectorSource == "imported") {
-                    TextButton(onClick = onResetVisionDetector, modifier = Modifier.fillMaxWidth()) {
-                        Text("Reset to default", color = c.accent)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("UI detector", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            if (visionDetectorStatus == VisionDetectorStatus.READY) "Built in & ready" else "Not bundled in this build",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.textMuted,
+                        )
                     }
+                    Arq0nStatusPill(
+                        label = if (visionDetectorStatus == VisionDetectorStatus.READY) "Ready" else "Off",
+                        dotColor = if (visionDetectorStatus == VisionDetectorStatus.READY) c.success else c.textMuted,
+                    )
                 }
             }
         }
