@@ -50,8 +50,13 @@ android {
         }
         jniLibs {
             pickFirsts += "**/liblitertlm_jni.so"
+            pickFirsts += "**/liblitert_jni.so"
         }
     }
+}
+
+configurations.all {
+    exclude(group = "com.google.ai.edge.litert", module = "litert-ynnpack")
 }
 
 dependencies {

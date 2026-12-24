@@ -40,7 +40,7 @@ object AccessibilityVisionFusion {
                     text = if (ax.isPassword) null else ax.text?.takeIf { it.isNotBlank() },
                     bounds = bounds,
                     sources = linkedSetOf("accessibility"),
-                    actions = if (ax.isPassword) emptyList() else ax.actions.toMutableList(),
+                    actions = if (ax.isPassword) mutableListOf() else ax.actions.toMutableList(),
                     axIndex = ax.axIndex,
                     confidence = 1.0f,
                     isPassword = ax.isPassword,

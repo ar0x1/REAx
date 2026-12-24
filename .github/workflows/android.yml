@@ -39,6 +39,11 @@ jobs:
             python3 tools/export_android_ui_detector.py --imgsz 640 --quant none 2>&1 | tee -a /tmp/export.log || {
               echo "::warning::UI detector export failed: $(tail -n 15 /tmp/export.log | tr '\n' ' ')"
             }
+            if [ -f android/app/src/main/assets/android_ui_detection_yolov8.tflite ]; then
+              echo "::notice title=YOLOv8 Bundled::$(ls -lh android/app/src/main/assets/android_ui_detection_yolov8.tflite) | $(tr '\n' ' ' < android/app/src/main/assets/android_ui_model_info.json | head -c 400)"
+            else
+              echo "::warning title=YOLOv8 Missing::android_ui_detection_yolov8.tflite not created: $(tail -n 12 /tmp/export.log | tr '\n' ' ')"
+            fi
           else
             echo "Bundled UI detector already present."
           fi
@@ -77,6 +82,7 @@ jobs:
             exit 1
           }
           ls -lh app/build/outputs/apk/debug/app-debug.apk
+          echo "::notice title=APK Built::$(ls -lh app/build/outputs/apk/debug/app-debug.apk)"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
