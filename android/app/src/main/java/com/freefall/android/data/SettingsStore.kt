@@ -7,6 +7,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+enum class ThemeMode(val wire: String, val label: String) {
+    DARK("dark", "Dark"),
+    LIGHT("light", "Light"),
+    SYSTEM("system", "System");
+
+    companion object {
+        fun fromWire(value: String): ThemeMode =
+            entries.firstOrNull { it.wire == value } ?: DARK
+    }
+}
+
 enum class BrainEngineMode(val wire: String, val label: String, val description: String) {
     ON_DEVICE(
         "on-device",
@@ -15,13 +26,13 @@ enum class BrainEngineMode(val wire: String, val label: String, val description:
     ),
     NATIVE_LLM(
         "native-llm",
-        "Native Model",
-        "Runs a small .litertlm model right inside this app (CPU/GPU). No Termux, no server, no internet.",
+        "FunctionGemma",
+        "Runs a small .litertlm model natively inside ARQ0N (CPU/GPU). Fully offline.",
     ),
     REMOTE_BRAIN(
         "remote-brain",
-        "PC Brain",
-        "Optional WebSocket connection to a Freefall Python brain on your computer.",
+        "Remote Brain",
+        "Optional WebSocket connection to an external protocol-v1 automation brain.",
     );
 
     companion object {
@@ -32,6 +43,7 @@ enum class BrainEngineMode(val wire: String, val label: String, val description:
 
 data class FreefallSettings(
     val engineMode: BrainEngineMode = BrainEngineMode.ON_DEVICE,
+    val themeMode: ThemeMode = ThemeMode.DARK,
     val brainUrl: String = FreefallProtocol.DEFAULT_ENDPOINT,
     val selectedModelPath: String? = null,
     val selectedModelName: String? = null,
@@ -63,6 +75,9 @@ class SettingsStore(context: Context) {
         engineMode = BrainEngineMode.fromWire(
             prefs.getString("engine_mode", BrainEngineMode.ON_DEVICE.wire) ?: BrainEngineMode.ON_DEVICE.wire
         ),
+        themeMode = ThemeMode.fromWire(
+            prefs.getString("theme_mode", ThemeMode.DARK.wire) ?: ThemeMode.DARK.wire
+        ),
         brainUrl = prefs.getString("brain_url", FreefallProtocol.DEFAULT_ENDPOINT) ?: FreefallProtocol.DEFAULT_ENDPOINT,
         selectedModelPath = prefs.getString("selected_model_path", null),
         selectedModelName = prefs.getString("selected_model_name", null),
@@ -90,6 +105,7 @@ class SettingsStore(context: Context) {
         _state.value = next
         prefs.edit()
             .putString("engine_mode", next.engineMode.wire)
+            .putString("theme_mode", next.themeMode.wire)
             .putString("brain_url", next.brainUrl)
             .putString("selected_model_path", next.selectedModelPath)
             .putString("selected_model_name", next.selectedModelName)

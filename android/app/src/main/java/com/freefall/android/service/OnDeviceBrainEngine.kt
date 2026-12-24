@@ -26,6 +26,7 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return
 
+        runtime.setAgentState(com.freefall.android.data.AgentVisualState.PROCESSING, "Scanning screen…")
         runtime.setStatusLabel("Scanning screen…")
 
         // Saved routine execution ("run <name>")
@@ -43,6 +44,7 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
         val steps = OnDevicePlanner.splitSteps(trimmed)
         for ((idx, stepText) in steps.withIndex()) {
             if (runtime.emergencyStopped.value) {
+                runtime.setAgentState(com.freefall.android.data.AgentVisualState.FAILED, "Stopped by user")
                 runtime.setStatusLabel("STOPPED")
                 return
             }
@@ -89,6 +91,7 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
             val llmLines = if (settings.engineMode == BrainEngineMode.NATIVE_LLM &&
                 runtime.nativeLlm.status.value == NativeModelStatus.READY
             ) {
+                runtime.setAgentState(com.freefall.android.data.AgentVisualState.THINKING, "Planning: $stepText")
                 runtime.setStatusLabel("Thinking (native)…")
                 runtime.nativeLlm.planCommandsFromVision(
                     request = stepText,
@@ -135,7 +138,15 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
                 WireCommand(cmdId = "local-${idx + 1}-${cIdx + 1}", line = line)
             }
             if (cmds.isNotEmpty()) {
-                runtime.sessionClient.executeCommands(cmds)
+                runtime.setAgentState(com.freefall.android.data.AgentVisualState.EXECUTING, "Executing: $stepText")
+                val results = runtime.sessionClient.executeCommands(cmds)
+                val hadError = results.any { !it.ok }
+                if (hadError) {
+                    runtime.setAgentState(
+                        com.freefall.android.data.AgentVisualState.FAILED,
+                        results.firstOrNull { !it.ok }?.error ?: "Action failed",
+                    )
+                }
             }
 
             if (plan.suggestedRoutine != null && settings.captureMode == "app" && mode != SessionMode.DRY_RUN && mode != SessionMode.GUIDE) {
@@ -148,6 +159,7 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
         }
 
         if (!runtime.emergencyStopped.value) {
+            runtime.setAgentState(com.freefall.android.data.AgentVisualState.COMPLETED, "Completed: $trimmed")
             runtime.setStatusLabel("Offline ready")
         }
     }

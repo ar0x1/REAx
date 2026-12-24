@@ -1,0 +1,31 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Original ARQ0N geometric aperture + zero-core mark (safe zone 66x66 centered) -->
+    <!-- Outer chamfered octagon frame -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M43,31 L65,31 L77,43 L77,65 L65,77 L43,77 L31,65 L31,43 Z"
+        android:strokeWidth="3.8"
+        android:strokeColor="#F4F5F6"
+        android:strokeLineJoin="miter" />
+    <!-- Inner precision zero-core aperture -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M46,46 L62,46 L62,62 L46,62 Z"
+        android:strokeWidth="2.8"
+        android:strokeColor="#E5A024" />
+    <!-- Diagonal Q0 vector cut -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M57,57 L71,71"
+        android:strokeWidth="3.6"
+        android:strokeColor="#E5A024"
+        android:strokeLineCap="square" />
+    <!-- Central node dot -->
+    <path
+        android:fillColor="#F4F5F6"
+        android:pathData="M54,54m-2.4,0a2.4,2.4 0,1 1,4.8 0a2.4,2.4 0,1 1,-4.8 0" />
+</vector>

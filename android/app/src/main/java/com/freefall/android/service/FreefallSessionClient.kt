@@ -230,7 +230,7 @@ class FreefallSessionClient(
                 val providerLabel = created.provider ?: created.brain
                 runtime.setConnectionState(ConnectionStatus.CONNECTED, providerLabel)
                 runtime.setStatusLabel("Connected")
-                runtime.eventLog.add(FeedKind.SYSTEM, "Connected to Freefall brain", "${created.brain} ($providerLabel)")
+                runtime.eventLog.add(FeedKind.SYSTEM, "Connected to remote brain", "${created.brain} ($providerLabel)")
                 syncRoutines()
             }
 

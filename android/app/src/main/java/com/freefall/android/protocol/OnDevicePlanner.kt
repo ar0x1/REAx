@@ -370,7 +370,7 @@ object OnDevicePlanner {
     private fun summarizeScreen(elements: List<AXElementInfo>, mode: SessionMode): PlanResult {
         if (elements.isEmpty()) {
             return PlanResult(
-                lines = listOf("say \"No accessible elements visible. Make sure Freefall Accessibility is enabled in Setup.\""),
+                lines = listOf("say \"No accessible elements visible. Make sure ARQ0N Accessibility is enabled in Setup.\""),
                 summary = "0 elements",
             )
         }
