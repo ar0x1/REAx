@@ -207,7 +207,7 @@ class ScreenCaptureService : Service() {
         )
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_freefall)
+            .setSmallIcon(R.drawable.ic_arq0n_mono)
             .setContentTitle(getString(R.string.capture_notification_title))
             .setContentText(getString(R.string.capture_notification_text))
             .setOngoing(true)

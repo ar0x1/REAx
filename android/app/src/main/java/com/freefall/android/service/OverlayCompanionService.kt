@@ -102,19 +102,19 @@ class OverlayCompanionService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(padH, padV, padH, padV)
-            setBackgroundColor(Color.parseColor("#E6101622"))
+            setBackgroundColor(Color.parseColor("#EB111315"))
         }
 
         val dot = View(this).apply {
-            setBackgroundColor(Color.parseColor("#38BDF8"))
-            layoutParams = LinearLayout.LayoutParams((10 * density).toInt(), (10 * density).toInt()).apply {
+            setBackgroundColor(Color.parseColor("#E5A024"))
+            layoutParams = LinearLayout.LayoutParams((8 * density).toInt(), (8 * density).toInt()).apply {
                 marginEnd = (8 * density).toInt()
             }
         }
         val label = TextView(this).apply {
-            text = runtime.statusLabel.value
-            setTextColor(Color.WHITE)
-            textSize = 12f
+            text = "ARQ0N · ${runtime.statusLabel.value}"
+            setTextColor(Color.parseColor("#F4F5F6"))
+            textSize = 11f
         }
         val stopBtn = Button(this).apply {
             text = "STOP"
@@ -179,9 +179,9 @@ class OverlayCompanionService : Service() {
 
     fun updatePill(label: String, stopped: Boolean) {
         pillLabel?.post {
-            pillLabel?.text = label
+            pillLabel?.text = "ARQ0N · $label"
             pillView?.setBackgroundColor(
-                if (stopped) Color.parseColor("#E67F1D1D") else Color.parseColor("#E6101622")
+                if (stopped) Color.parseColor("#EB2D1214") else Color.parseColor("#EB111315")
             )
         }
     }
@@ -203,16 +203,16 @@ class OverlayCompanionService : Service() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
-            setBackgroundColor(Color.parseColor("#F5111827"))
+            setBackgroundColor(Color.parseColor("#F5111315"))
         }
         val title = TextView(this).apply {
-            text = "Confirm action (${req.countdownS.toInt()}s)"
-            setTextColor(Color.parseColor("#38BDF8"))
-            textSize = 14f
+            text = "ARQ0N · CONFIRM ACTION (${req.countdownS.toInt()}s)"
+            setTextColor(Color.parseColor("#E5A024"))
+            textSize = 12f
         }
         val summary = TextView(this).apply {
             text = req.summary
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#F4F5F6"))
             textSize = 13f
             setPadding(0, (8 * density).toInt(), 0, (12 * density).toInt())
         }
@@ -222,14 +222,14 @@ class OverlayCompanionService : Service() {
         }
         val deny = Button(this).apply {
             text = "Deny"
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#374151"))
+            setTextColor(Color.parseColor("#F4F5F6"))
+            setBackgroundColor(Color.parseColor("#252A30"))
             setOnClickListener { runtime.replyConfirm(req.confirmId, false) }
         }
         val allow = Button(this).apply {
             text = "Allow"
-            setTextColor(Color.BLACK)
-            setBackgroundColor(Color.parseColor("#38BDF8"))
+            setTextColor(Color.parseColor("#140D02"))
+            setBackgroundColor(Color.parseColor("#E5A024"))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -296,12 +296,12 @@ class OverlayCompanionService : Service() {
             if (!answer.isNullOrBlank()) {
                 val pad = 36f
                 val cardRect = RectF(pad, height - 340f, width - pad, height - 110f)
-                fillPaint.color = Color.parseColor("#E60F172A")
-                canvas.drawRoundRect(cardRect, 28f, 28f, fillPaint)
-                strokePaint.color = Color.parseColor("#8038BDF8")
+                fillPaint.color = Color.parseColor("#EC111315")
+                canvas.drawRoundRect(cardRect, 14f, 14f, fillPaint)
+                strokePaint.color = Color.parseColor("#CCE5A024")
                 strokePaint.strokeWidth = 3f
-                canvas.drawRoundRect(cardRect, 28f, 28f, strokePaint)
-                textPaint.color = Color.WHITE
+                canvas.drawRoundRect(cardRect, 14f, 14f, strokePaint)
+                textPaint.color = Color.parseColor("#F4F5F6")
                 textPaint.textSize = 34f
                 val lines = answer.take(260).split("\n").take(4)
                 lines.forEachIndexed { idx, line ->
@@ -407,8 +407,8 @@ class OverlayCompanionService : Service() {
             "white" -> Color.WHITE
             "black" -> Color.BLACK
             else -> runCatching {
-                if (raw != null && raw.startsWith("#")) Color.parseColor(raw) else Color.parseColor("#38BDF8")
-            }.getOrDefault(Color.parseColor("#38BDF8"))
+                if (raw != null && raw.startsWith("#")) Color.parseColor(raw) else Color.parseColor("#E5A024")
+            }.getOrDefault(Color.parseColor("#E5A024"))
         }
     }
 }

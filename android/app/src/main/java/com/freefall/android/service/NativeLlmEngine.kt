@@ -243,7 +243,7 @@ class NativeLlmEngine(private val context: Context) {
             val toolQueue = mutableListOf<String>()
 
             val systemInstruction = buildString {
-                appendLine("You are Freefall running natively offline on Android (${frameW}x${frameH}, mode=${mode.wire}).")
+                appendLine("You are ARQ0N running natively offline on Android (${frameW}x${frameH}, mode=${mode.wire}).")
                 appendLine("Use the provided tools to act on the user's request, or output one Freefall command per line:")
                 appendLine("press #N | click X Y | type #N \"text\" | scroll X Y DX DY | open \"App\" | press back|home|recents | say \"reply\"")
                 appendLine("Prefer tapElement(index) when ax=#N is present; use tapAtCoordinates(x, y) for ocr/visual-only elements.")

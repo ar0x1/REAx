@@ -43,6 +43,20 @@ enum class ConnectionStatus {
     ERROR,
 }
 
+/**
+ * Distinct ARQ0N voice & automation visual states for the control centre.
+ */
+enum class AgentVisualState(val displayLabel: String) {
+    IDLE("Idle"),
+    LISTENING("Listening"),
+    PROCESSING("Processing"),
+    THINKING("Thinking"),
+    EXECUTING("Executing"),
+    AWAITING_CONFIRM("Awaiting Confirmation"),
+    COMPLETED("Completed"),
+    FAILED("Failed"),
+}
+
 data class OverlayShape(
     val id: String,
     val command: ParsedCommand.Draw,
@@ -109,6 +123,12 @@ class FreefallRuntime(private val app: Application) {
     private val _pausedForSecureScreen = MutableStateFlow(false)
     val pausedForSecureScreen: StateFlow<Boolean> = _pausedForSecureScreen.asStateFlow()
 
+    private val _agentState = MutableStateFlow(AgentVisualState.IDLE)
+    val agentState: StateFlow<AgentVisualState> = _agentState.asStateFlow()
+
+    private val _currentTaskLabel = MutableStateFlow("Ready for command")
+    val currentTaskLabel: StateFlow<String> = _currentTaskLabel.asStateFlow()
+
     private var pendingResumeCommand: String? = null
     private var activeInputJob: Job? = null
 
@@ -121,6 +141,11 @@ class FreefallRuntime(private val app: Application) {
 
     fun setLastPasswordBounds(bounds: List<SafetyGate.Bounds>) {
         _lastPasswordBounds.value = bounds
+    }
+
+    fun setAgentState(state: AgentVisualState, taskLabel: String? = null) {
+        _agentState.value = state
+        if (taskLabel != null) _currentTaskLabel.value = taskLabel
     }
 
     fun updateCaptureState(state: ScreenCaptureState, reason: String) {
@@ -250,6 +275,11 @@ class FreefallRuntime(private val app: Application) {
 
     fun setRecordingVoice(recording: Boolean) {
         _recordingVoice.value = recording
+        if (recording) {
+            setAgentState(AgentVisualState.LISTENING, "Listening for voice command…")
+        } else if (_agentState.value == AgentVisualState.LISTENING) {
+            setAgentState(AgentVisualState.PROCESSING, "Transcribing audio…")
+        }
     }
 
     fun setLastFrameSize(w: Int, h: Int) {
@@ -258,6 +288,11 @@ class FreefallRuntime(private val app: Application) {
 
     fun setActiveConfirm(req: ConfirmRequest?) {
         _activeConfirm.value = req
+        if (req != null) {
+            setAgentState(AgentVisualState.AWAITING_CONFIRM, req.summary)
+        } else if (_agentState.value == AgentVisualState.AWAITING_CONFIRM) {
+            setAgentState(AgentVisualState.IDLE, "Ready for command")
+        }
         OverlayCompanionService.instance?.showConfirm(req)
     }
 
@@ -376,8 +411,9 @@ class FreefallRuntime(private val app: Application) {
         eraseOverlay(null)
         setActiveConfirm(null)
         voiceManager.stopRecording(emitEnd = false)
+        setAgentState(AgentVisualState.FAILED, "Emergency STOP active")
         setStatusLabel("STOPPED")
-        eventLog.add(FeedKind.SAFETY, "Emergency STOP ($scopeName)", "All drawings cleared and actions halted.")
+        eventLog.add(FeedKind.SAFETY, "Emergency STOP ($scopeName)", "All overlays cleared and actions halted.")
         if (!settingsStore.state.value.offlineDemo) {
             sessionClient.sendInputNack(scopeName)
             sessionClient.sendDrawEvent(kind = "cleared", by = "user")

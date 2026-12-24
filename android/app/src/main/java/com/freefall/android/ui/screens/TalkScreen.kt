@@ -1,6 +1,5 @@
 package com.freefall.android.ui.screens
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -19,21 +18,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,23 +45,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.freefall.android.data.AgentVisualState
 import com.freefall.android.data.ConnectionStatus
 import com.freefall.android.data.FeedEntry
 import com.freefall.android.data.FeedKind
 import com.freefall.android.data.FreefallSettings
 import com.freefall.android.protocol.SessionMode
+import com.freefall.android.ui.components.Arq0nAgentStateOrb
+import com.freefall.android.ui.components.Arq0nEmptyState
+import com.freefall.android.ui.components.Arq0nMark
+import com.freefall.android.ui.components.Arq0nPanel
+import com.freefall.android.ui.components.Arq0nSectionLabel
+import com.freefall.android.ui.components.Arq0nStatusPill
+import com.freefall.android.ui.theme.Arq0nRadii
+import com.freefall.android.ui.theme.Arq0nSpacing
+import com.freefall.android.ui.theme.Arq0nTokens
 import com.freefall.android.vision.ScreenCaptureState
-import com.freefall.android.ui.theme.CardBg
-import com.freefall.android.ui.theme.CardBorder
-import com.freefall.android.ui.theme.DangerRed
-import com.freefall.android.ui.theme.SafeGreen
-import com.freefall.android.ui.theme.SkyAccent
-import com.freefall.android.ui.theme.TextSecondary
-import com.freefall.android.ui.theme.WarnAmber
 
 @Composable
 fun TalkScreen(
@@ -73,6 +72,9 @@ fun TalkScreen(
     connectionStatus: ConnectionStatus,
     statusLabel: String,
     brainInfo: String?,
+    agentState: AgentVisualState,
+    currentTaskLabel: String,
+    visionStatusLabel: String,
     recordingVoice: Boolean,
     captureRunning: Boolean,
     overlayEnabled: Boolean,
@@ -88,224 +90,124 @@ fun TalkScreen(
     onToggleCapture: () -> Unit,
     onToggleOverlay: () -> Unit,
     onResumeFromSecure: () -> Unit,
+    onOpenSettings: () -> Unit,
     onEmergencyStop: () -> Unit,
 ) {
+    val c = Arq0nTokens.colors
     var draft by remember { mutableStateOf("") }
+
+    val effectiveState = when {
+        emergencyStopped -> AgentVisualState.FAILED
+        recordingVoice -> AgentVisualState.LISTENING
+        else -> agentState
+    }
+
+    val stateDotColor = when (effectiveState) {
+        AgentVisualState.IDLE -> if (connectionStatus == ConnectionStatus.CONNECTED || connectionStatus == ConnectionStatus.DEMO) c.success else c.textMuted
+        AgentVisualState.LISTENING, AgentVisualState.THINKING, AgentVisualState.AWAITING_CONFIRM -> c.accent
+        AgentVisualState.PROCESSING -> c.textPrimary
+        AgentVisualState.EXECUTING, AgentVisualState.COMPLETED -> c.success
+        AgentVisualState.FAILED -> c.danger
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .background(c.canvas)
+            .padding(horizontal = Arq0nSpacing.lg, vertical = Arq0nSpacing.md),
     ) {
-        // Header + connection status
+        // Branded ARQ0N Command Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Freefall", style = MaterialTheme.typography.headlineSmall)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val dotColor = when (connectionStatus) {
-                        ConnectionStatus.CONNECTED -> SafeGreen
-                        ConnectionStatus.DEMO -> SkyAccent
-                        ConnectionStatus.CONNECTING -> WarnAmber
-                        ConnectionStatus.ERROR -> DangerRed
-                        ConnectionStatus.DISCONNECTED -> TextSecondary
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(dotColor),
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Arq0nMark(size = 28.dp)
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = "ARQ0N",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            letterSpacing = 2.6.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = c.textPrimary,
                     )
-                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = brainInfo ?: statusLabel,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.textSecondary,
+                        maxLines = 1,
                     )
                 }
             }
-            Button(
-                onClick = onEmergencyStop,
-                colors = ButtonDefaults.buttonColors(containerColor = DangerRed),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(12.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("STOP", fontWeight = FontWeight.Bold)
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        // Mode selector
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(SessionMode.entries) { mode ->
-                FilterChip(
-                    selected = settings.mode == mode,
-                    onClick = { onSelectMode(mode) },
-                    label = { Text(mode.label) },
-                )
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-
-        // Quick action pills
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            QuickChip(
-                modifier = Modifier.weight(1f),
-                active = connectionStatus == ConnectionStatus.CONNECTED || connectionStatus == ConnectionStatus.DEMO,
-                icon = Icons.Rounded.AutoAwesome,
-                label = if (settings.offlineDemo) "Offline" else if (connectionStatus == ConnectionStatus.CONNECTED) "Connected" else "Connect",
-                onClick = onConnectToggle,
-            )
-            QuickChip(
-                modifier = Modifier.weight(1f),
-                active = captureRunning,
-                icon = if (captureRunning) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
-                label = if (captureRunning) "Sharing" else "Share Screen",
-                onClick = onToggleCapture,
-            )
-            QuickChip(
-                modifier = Modifier.weight(1f),
-                active = overlayEnabled,
-                icon = Icons.Rounded.Layers,
-                label = "Overlay",
-                onClick = onToggleOverlay,
-            )
-        }
-
-        if (pausedForSecureScreen || captureState == ScreenCaptureState.SECURE_OR_UNAVAILABLE) {
-            Spacer(Modifier.height(8.dp))
-            Card(
-                colors = CardDefaults.cardColors(containerColor = WarnAmber.copy(alpha = 0.14f)),
-                border = BorderStroke(1.dp, WarnAmber),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.size(36.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(
-                            "Protected or unavailable screen",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = WarnAmber,
-                        )
-                        Text(
-                            "Visual capture disabled — Accessibility-only active. Finish manual action, then resume.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    Button(
-                        onClick = onResumeFromSecure,
-                        colors = ButtonDefaults.buttonColors(containerColor = WarnAmber),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Text("Resume", color = Color(0xFF1A1200), fontWeight = FontWeight.Bold)
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Settings",
+                        tint = c.textSecondary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                Button(
+                    onClick = onEmergencyStop,
+                    shape = RoundedCornerShape(Arq0nRadii.sm),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = c.dangerMuted,
+                        contentColor = c.danger,
+                    ),
+                    border = BorderStroke(1.dp, c.danger.copy(alpha = 0.65f)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                    modifier = Modifier.height(34.dp),
+                ) {
+                    Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("STOP", style = MaterialTheme.typography.labelMedium, color = c.danger)
                 }
             }
-        } else if (captureState == ScreenCaptureState.CONSENT_REQUIRED && !captureRunning) {
-            Spacer(Modifier.height(8.dp))
-            Card(
-                colors = CardDefaults.cardColors(containerColor = SkyAccent.copy(alpha = 0.12f)),
-                border = BorderStroke(1.dp, SkyAccent),
+        }
+
+        Spacer(Modifier.height(Arq0nSpacing.md))
+
+        // Control Centre Live Telemetry Card
+        Arq0nPanel(
+            borderColor = if (effectiveState == AgentVisualState.FAILED) c.danger.copy(alpha = 0.6f) else c.border,
+            contentPadding = PaddingValues(Arq0nSpacing.md),
+        ) {
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Arq0nStatusPill(label = effectiveState.displayLabel, dotColor = stateDotColor)
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        "Android 8–10 needs one-time Share Screen consent for OCR & UI detection.",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        text = currentTaskLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = c.textPrimary,
+                        maxLines = 2,
                     )
-                    Button(
-                        onClick = onToggleCapture,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Text("Grant")
-                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "VISION: $visionStatusLabel • MODE: ${settings.mode.label.uppercase()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.textMuted,
+                    )
                 }
-            }
-        }
-
-        if (settings.privateMode && !settings.targetPackage.isNullOrBlank()) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "Private target: ${settings.targetLabel ?: settings.targetPackage}",
-                style = MaterialTheme.typography.bodySmall,
-                color = SkyAccent,
-            )
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        // Live event / evidence feed
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            reverseLayout = true,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(feed, key = { it.id }) { entry ->
-                FeedCard(entry)
-            }
-            if (feed.isEmpty()) {
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = CardBg),
-                        border = BorderStroke(1.dp, CardBorder),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text("Talk, it clicks.", style = MaterialTheme.typography.titleMedium)
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "Mode: ${settings.mode.label} — ${settings.mode.description}\n" +
-                                    "Try: 'open settings', 'tap Wi-Fi', 'search cats', 'scroll down', 'where is next', or 'what's on screen'.\n" +
-                                    "Hardware emergency stop: double-press Volume Down.",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        // Push-to-talk orb
-        Box(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center,
-        ) {
-            val orbColor by animateColorAsState(
-                targetValue = when {
-                    emergencyStopped -> DangerRed
-                    recordingVoice -> SafeGreen
-                    else -> SkyAccent
-                },
-                label = "orb",
-            )
-            Surface(
-                shape = CircleShape,
-                color = orbColor.copy(alpha = 0.2f),
-                border = BorderStroke(2.dp, orbColor),
-                modifier = Modifier
-                    .size(72.dp)
-                    .pointerInput(Unit) {
+                Arq0nAgentStateOrb(
+                    state = effectiveState,
+                    size = 56.dp,
+                    modifier = Modifier.pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
                                 onStartVoice()
@@ -314,44 +216,185 @@ fun TalkScreen(
                             },
                         )
                     },
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(thickness = 1.dp, color = c.divider)
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Mic,
-                        contentDescription = "Hold to talk",
-                        tint = orbColor,
-                        modifier = Modifier.size(32.dp),
+                ControlPill(
+                    modifier = Modifier.weight(1f),
+                    active = connectionStatus == ConnectionStatus.CONNECTED || connectionStatus == ConnectionStatus.DEMO,
+                    icon = Icons.Rounded.Memory,
+                    label = if (settings.offlineDemo) "Engine" else if (connectionStatus == ConnectionStatus.CONNECTED) "Linked" else "Connect",
+                    onClick = onConnectToggle,
+                )
+                ControlPill(
+                    modifier = Modifier.weight(1f),
+                    active = captureRunning,
+                    icon = if (captureRunning) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
+                    label = if (captureRunning) "Capture On" else "Capture",
+                    onClick = onToggleCapture,
+                )
+                ControlPill(
+                    modifier = Modifier.weight(1f),
+                    active = overlayEnabled,
+                    icon = Icons.Rounded.Layers,
+                    label = "Overlay",
+                    onClick = onToggleOverlay,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(Arq0nSpacing.sm))
+
+        // Execution Mode Strip
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(SessionMode.entries) { mode ->
+                val selected = settings.mode == mode
+                Surface(
+                    onClick = { onSelectMode(mode) },
+                    shape = RoundedCornerShape(Arq0nRadii.sm),
+                    color = if (selected) c.accentMuted else c.surface,
+                    border = BorderStroke(1.dp, if (selected) c.accent else c.border),
+                ) {
+                    Text(
+                        text = mode.label.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) c.accent else c.textSecondary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = if (recordingVoice) "Release to send" else "Hold to talk",
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.align(Alignment.CenterHorizontally),
-        )
 
-        Spacer(Modifier.height(10.dp))
+        // Protected / Unavailable Screen Banner
+        if (pausedForSecureScreen || captureState == ScreenCaptureState.SECURE_OR_UNAVAILABLE) {
+            Spacer(Modifier.height(Arq0nSpacing.sm))
+            Arq0nPanel(
+                borderColor = c.warning,
+                backgroundColor = c.warningMuted,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            "PROTECTED / UNAVAILABLE SCREEN",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.warning,
+                        )
+                        Text(
+                            "Visual capture paused — Accessibility-only active. Finish your manual step, then resume.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.textPrimary,
+                        )
+                    }
+                    Button(
+                        onClick = onResumeFromSecure,
+                        shape = RoundedCornerShape(Arq0nRadii.sm),
+                        colors = ButtonDefaults.buttonColors(containerColor = c.warning, contentColor = c.onAccent),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text("Resume", style = MaterialTheme.typography.labelMedium, color = c.onAccent)
+                    }
+                }
+            }
+        } else if (captureState == ScreenCaptureState.CONSENT_REQUIRED && !captureRunning) {
+            Spacer(Modifier.height(Arq0nSpacing.sm))
+            Arq0nPanel(
+                borderColor = c.accent,
+                backgroundColor = c.accentMuted,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        "Android 8–10 requires one-time Capture consent for local OCR & UI detection.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.textPrimary,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    Button(
+                        onClick = onToggleCapture,
+                        shape = RoundedCornerShape(Arq0nRadii.sm),
+                        colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text("Grant", style = MaterialTheme.typography.labelMedium, color = c.onAccent)
+                    }
+                }
+            }
+        }
 
-        // Text command bar
+        if (settings.privateMode && !settings.targetPackage.isNullOrBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "BOUND APP: ${settings.targetLabel ?: settings.targetPackage}",
+                style = MaterialTheme.typography.labelSmall,
+                color = c.accent,
+            )
+        }
+
+        Spacer(Modifier.height(Arq0nSpacing.md))
+        Arq0nSectionLabel(title = "Activity Log", trailing = "${feed.size} EVENTS")
+        Spacer(Modifier.height(Arq0nSpacing.sm))
+
+        // Activity & Execution Feed
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            reverseLayout = true,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(feed, key = { it.id }) { entry ->
+                FeedRow(entry)
+            }
+            if (feed.isEmpty()) {
+                item {
+                    Arq0nEmptyState(
+                        title = "Awaiting directive",
+                        subtitle = "Hold the control orb to speak or enter a command below. Examples: \"open settings\", \"tap Wi-Fi\", \"scroll down\", \"what's on screen\".",
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(Arq0nSpacing.md))
+
+        // Precision Command Input Dock
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it },
-                placeholder = { Text("Ask Freefall or type a command…") },
+                placeholder = { Text("Enter command for ARQ0N…", color = c.textMuted) },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(Arq0nRadii.sm),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = SkyAccent,
-                    unfocusedBorderColor = CardBorder,
+                    focusedBorderColor = c.accent,
+                    unfocusedBorderColor = c.border,
+                    focusedContainerColor = c.surface,
+                    unfocusedContainerColor = c.surface,
+                    focusedTextColor = c.textPrimary,
+                    unfocusedTextColor = c.textPrimary,
+                    cursorColor = c.accent,
                 ),
             )
-            Spacer(Modifier.width(8.dp))
             IconButton(
                 onClick = {
                     if (draft.isNotBlank()) {
@@ -360,65 +403,80 @@ fun TalkScreen(
                     }
                 },
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(SkyAccent),
+                    .size(50.dp)
+                    .clip(RoundedCornerShape(Arq0nRadii.sm))
+                    .background(if (draft.isNotBlank()) c.accent else c.surfaceElevated),
             ) {
-                Icon(Icons.Rounded.Send, contentDescription = "Send", tint = Color(0xFF05131E))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                    contentDescription = "Send command",
+                    tint = if (draft.isNotBlank()) c.onAccent else c.textMuted,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }
 }
 
 @Composable
-private fun QuickChip(
+private fun ControlPill(
     modifier: Modifier = Modifier,
     active: Boolean,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     onClick: () -> Unit,
 ) {
+    val c = Arq0nTokens.colors
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = if (active) SkyAccent.copy(alpha = 0.16f) else CardBg,
-        border = BorderStroke(1.dp, if (active) SkyAccent else CardBorder),
-        modifier = modifier,
+        shape = RoundedCornerShape(Arq0nRadii.sm),
+        color = if (active) c.accentMuted else c.surfaceElevated,
+        border = BorderStroke(1.dp, if (active) c.accent.copy(alpha = 0.7f) else c.border),
+        modifier = modifier.height(34.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = if (active) SkyAccent else TextSecondary, modifier = Modifier.size(16.dp))
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (active) c.accent else c.textSecondary,
+                modifier = Modifier.size(14.dp),
+            )
             Spacer(Modifier.width(5.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            Text(
+                text = label.uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (active) c.accent else c.textSecondary,
+                maxLines = 1,
+            )
         }
     }
 }
 
 @Composable
-private fun FeedCard(entry: FeedEntry) {
-    val accent = when (entry.kind) {
-        FeedKind.USER -> SkyAccent
-        FeedKind.AGENT -> SafeGreen
-        FeedKind.COMMAND -> Color(0xFF818CF8)
-        FeedKind.OVERLAY -> Color(0xFF06B6D4)
-        FeedKind.SAFETY -> WarnAmber
-        FeedKind.ERROR -> DangerRed
-        FeedKind.SYSTEM -> TextSecondary
+private fun FeedRow(entry: FeedEntry) {
+    val c = Arq0nTokens.colors
+    val stripeColor = when (entry.kind) {
+        FeedKind.USER -> c.accent
+        FeedKind.AGENT -> c.success
+        FeedKind.COMMAND -> c.textPrimary
+        FeedKind.OVERLAY -> c.accent
+        FeedKind.SAFETY -> c.warning
+        FeedKind.ERROR -> c.danger
+        FeedKind.SYSTEM -> c.textMuted
     }
-    Card(
-        colors = CardDefaults.cardColors(containerColor = CardBg),
-        border = BorderStroke(1.dp, CardBorder),
-        modifier = Modifier.fillMaxWidth(),
+    Arq0nPanel(
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        Row(modifier = Modifier.padding(12.dp)) {
+        Row(verticalAlignment = Alignment.Top) {
             Box(
                 modifier = Modifier
-                    .width(3.dp)
-                    .height(34.dp)
-                    .background(accent, RoundedCornerShape(2.dp)),
+                    .width(2.5.dp)
+                    .height(32.dp)
+                    .background(stripeColor, RoundedCornerShape(1.dp)),
             )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -426,13 +484,13 @@ private fun FeedCard(entry: FeedEntry) {
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(entry.kind.name, style = MaterialTheme.typography.labelMedium, color = accent)
-                    Text(entry.timestamp, style = MaterialTheme.typography.bodySmall)
+                    Text(entry.kind.name, style = MaterialTheme.typography.labelSmall, color = stripeColor)
+                    Text(entry.timestamp, style = MaterialTheme.typography.labelSmall, color = c.textMuted)
                 }
-                Spacer(Modifier.height(2.dp))
-                Text(entry.title, style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(3.dp))
+                Text(entry.title, style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
                 if (entry.detail.isNotBlank()) {
-                    Text(entry.detail, style = MaterialTheme.typography.bodySmall)
+                    Text(entry.detail, style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
                 }
             }
         }

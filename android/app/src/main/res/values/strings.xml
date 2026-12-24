@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Freefall</string>
-    <string name="accessibility_service_label">Freefall Control &amp; Elements</string>
-    <string name="accessibility_service_description">Reads on-screen UI elements (never password field text), performs gestures only when enabled in Background or Drive mode, and listens for double Volume Down as an emergency STOP.</string>
-    <string name="capture_notification_channel">Screen capture</string>
-    <string name="capture_notification_title">Freefall screen stream active</string>
-    <string name="capture_notification_text">Streaming frames to your selected Freefall brain. Tap Stop to end.</string>
+    <string name="app_name">ARQ0N</string>
+    <string name="accessibility_service_label">ARQ0N Control &amp; Elements</string>
+    <string name="accessibility_service_description">ARQ0N reads on-screen UI elements (never password field text), executes permitted actions in Background or Drive mode, and listens for double Volume Down as an emergency STOP.</string>
+    <string name="capture_notification_channel">ARQ0N Screen Vision</string>
+    <string name="capture_notification_title">ARQ0N screen vision active</string>
+    <string name="capture_notification_text">Observing the screen locally for automation. Tap Stop to end.</string>
     <string name="action_stop">Stop</string>
 </resources>
