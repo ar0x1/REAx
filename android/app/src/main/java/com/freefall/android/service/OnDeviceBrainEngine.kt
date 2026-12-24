@@ -87,48 +87,101 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
                 else -> Unit
             }
 
-            // Native in-process FunctionGemma 270M inference (no raw screenshots sent).
-            if (runtime.nativeLlm.status.value != NativeModelStatus.READY) {
-                val msg = "Download FunctionGemma 270M in Settings → AI Model"
-                runtime.setAgentState(
-                    com.freefall.android.data.AgentVisualState.FAILED,
-                    msg,
-                )
+            // Cooperative Dual-Engine Routing:
+            // 1. Needle 3 (primary, fast 35 MB, calibrated confidence)
+            // 2. FunctionGemma 270M (smart fallback when Needle 3 is absent, unsure, or declines)
+            val needleReady = runtime.needleEngine.status.value == NativeModelStatus.READY
+            val gemmaReady = runtime.nativeLlm.status.value == NativeModelStatus.READY
+
+            if (!needleReady && !gemmaReady) {
+                val msg = "Download Needle 3 or FunctionGemma in Settings → AI Models"
+                runtime.setAgentState(com.freefall.android.data.AgentVisualState.FAILED, msg)
                 runtime.setStatusLabel("Download AI model")
                 runtime.eventLog.add(
                     FeedKind.ERROR,
-                    "FunctionGemma 270M not ready",
-                    "Open Settings → AI Model and tap Download.",
+                    "No AI model ready",
+                    "Open Settings → AI Models and tap Download.",
                 )
-                runtime.voiceManager.speakOffline("Please download FunctionGemma in Settings first.")
+                runtime.voiceManager.speakOffline("Please download an AI model in Settings first.")
                 return
             }
 
             runtime.setAgentState(com.freefall.android.data.AgentVisualState.THINKING, "Thinking…")
             runtime.setStatusLabel("Thinking…")
-            val llmLines = runtime.nativeLlm.planCommandsFromVision(
-                request = stepText,
-                mode = mode,
-                screenContext = context,
-            )
 
-            if (llmLines.isNullOrEmpty()) {
-                runtime.setAgentState(
-                    com.freefall.android.data.AgentVisualState.FAILED,
-                    "Couldn't understand — try again",
+            var chosenLines: List<String>? = null
+            var chosenSource = ""
+            var suppressedFallback: List<String> = emptyList()
+
+            if (needleReady) {
+                val decision = runtime.needleEngine.planCommandsFromVision(
+                    request = stepText,
+                    mode = mode,
+                    screenContext = context,
                 )
-                runtime.eventLog.add(
-                    FeedKind.ERROR,
-                    "No action planned",
-                    "Try rephrasing your request.",
+                val conf = decision?.confidence
+                if (decision != null && decision.lines.isNotEmpty() &&
+                    (conf == null || conf >= Needle3Engine.HIGH_CONFIDENCE_THRESHOLD)
+                ) {
+                    chosenLines = decision.lines
+                    chosenSource = "Needle 3" + (conf?.let { " (${(it * 100).toInt()}%)" } ?: "")
+                } else if (decision != null && decision.lines.isNotEmpty() &&
+                    conf != null && conf >= Needle3Engine.LOW_CONFIDENCE_THRESHOLD
+                ) {
+                    if (gemmaReady) {
+                        // Escalate uncertain call to FunctionGemma 270M
+                        runtime.setStatusLabel("Checking with Gemma…")
+                        val gemmaLines = runtime.nativeLlm.planCommandsFromVision(
+                            request = stepText,
+                            mode = mode,
+                            screenContext = context,
+                        )
+                        if (!gemmaLines.isNullOrEmpty()) {
+                            chosenLines = gemmaLines
+                            chosenSource = "FunctionGemma 270M"
+                        } else {
+                            chosenLines = decision.lines
+                            chosenSource = "Needle 3 (${(conf * 100).toInt()}%)"
+                        }
+                    } else {
+                        // No second model installed: keep safe by surfacing for confirmation via say/ask
+                        chosenLines = decision.lines
+                        chosenSource = "Needle 3 (${(conf * 100).toInt()}%)"
+                    }
+                } else if (decision != null && decision.suppressedLines.isNotEmpty()) {
+                    suppressedFallback = decision.suppressedLines
+                }
+            }
+
+            // Escalate to FunctionGemma 270M if Needle 3 didn't produce a confident action
+            if (chosenLines.isNullOrEmpty() && gemmaReady) {
+                runtime.setStatusLabel("Thinking (Gemma)…")
+                val gemmaLines = runtime.nativeLlm.planCommandsFromVision(
+                    request = stepText,
+                    mode = mode,
+                    screenContext = context,
                 )
+                if (!gemmaLines.isNullOrEmpty()) {
+                    chosenLines = gemmaLines
+                    chosenSource = "FunctionGemma 270M"
+                }
+            }
+
+            if (chosenLines.isNullOrEmpty()) {
+                val hint = if (suppressedFallback.isNotEmpty()) {
+                    "Action withheld (low confidence) — try rephrasing."
+                } else {
+                    "Couldn't understand — try again"
+                }
+                runtime.setAgentState(com.freefall.android.data.AgentVisualState.FAILED, hint)
+                runtime.eventLog.add(FeedKind.ERROR, "No action planned", hint)
                 runtime.voiceManager.speakOffline("Sorry, I didn't understand that. Please try again.")
                 return
             }
 
             val plan = OnDevicePlanner.PlanResult(
-                lines = llmLines,
-                summary = "FunctionGemma step ${idx + 1}",
+                lines = chosenLines,
+                summary = "$chosenSource step ${idx + 1}",
                 needsRescanAfter = true,
             )
 

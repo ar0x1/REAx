@@ -10,9 +10,40 @@ import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
+enum class Arq0nModelId(
+    val displayName: String,
+    val fileName: String,
+    val expectedBytes: Long,
+    val sizeLabel: String,
+    val roleLabel: String,
+    val downloadUrl: String,
+    val sha256: String? = null,
+) {
+    NEEDLE_3(
+        displayName = "Needle 3",
+        fileName = "needle3.cact",
+        expectedBytes = 35_300_000L,
+        sizeLabel = "35 MB",
+        roleLabel = "Primary • Fast tool calling",
+        downloadUrl = "https://huggingface.co/Cactus-Compute/needle3/resolve/d6c7d6a2e9655505e0f8e23339356dd1705900eb/needle3.cact?download=true",
+        sha256 = "c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38",
+    ),
+    FUNCTION_GEMMA(
+        displayName = "FunctionGemma 270M",
+        fileName = "mobile-actions_q8_ekv1024.litertlm",
+        expectedBytes = 284_426_240L,
+        sizeLabel = "271 MB",
+        roleLabel = "Fallback • Smart reasoning",
+        downloadUrl = "https://huggingface.co/litert-community/functiongemma-mobile-actions_q8_ekv1024.litertlm/resolve/main/mobile-actions_q8_ekv1024.litertlm?download=true",
+        sha256 = "92109695f911d1872fa8ae07c1e3ff0ed70f2c3d1690d410ec6db8587c2ab409",
+    ),
+}
+
 data class InstalledModel(
+    val id: Arq0nModelId,
     val fileName: String,
     val path: String,
     val sizeBytes: Long,
@@ -35,18 +66,15 @@ sealed interface ModelDownloadState {
 }
 
 /**
- * Manages the single on-device AI model (`FunctionGemma 270M` in `.litertlm` format)
- * stored privately inside `filesDir/models/`. Supports direct one-click HTTPS download
- * with live progress, atomic `.part` rename, and automatic selection.
+ * Manages ARQ0N's two cooperating on-device AI models stored privately in `filesDir/models/`:
+ * 1. Needle 3 (`needle3.cact`, 35 MB) — primary fast grammar-constrained tool caller
+ * 2. FunctionGemma 270M (`mobile-actions_q8_ekv1024.litertlm`, 271 MB) — fallback reasoning engine
  */
 class NativeModelManager(context: Context) {
     companion object {
         const val MODEL_DISPLAY_NAME = "FunctionGemma 270M"
         const val MODEL_FILE_NAME = "mobile-actions_q8_ekv1024.litertlm"
-        const val MODEL_EXPECTED_BYTES = 284_426_240L
         const val MODEL_SIZE_LABEL = "271 MB"
-        const val MODEL_DOWNLOAD_URL =
-            "https://huggingface.co/litert-community/functiongemma-mobile-actions_q8_ekv1024.litertlm/resolve/main/mobile-actions_q8_ekv1024.litertlm?download=true"
     }
 
     private val modelsDir = File(context.filesDir, "models").apply { mkdirs() }
@@ -57,60 +85,64 @@ class NativeModelManager(context: Context) {
         .readTimeout(120, TimeUnit.SECONDS)
         .build()
 
-    @Volatile
-    private var activeCall: Call? = null
+    private val activeCalls = mutableMapOf<Arq0nModelId, Call>()
 
     private val _models = MutableStateFlow(scanModels())
     val models: StateFlow<List<InstalledModel>> = _models.asStateFlow()
 
-    private val _downloadState = MutableStateFlow<ModelDownloadState>(ModelDownloadState.Idle)
-    val downloadState: StateFlow<ModelDownloadState> = _downloadState.asStateFlow()
+    private val _downloadStates = MutableStateFlow<Map<Arq0nModelId, ModelDownloadState>>(emptyMap())
+    val downloadStates: StateFlow<Map<Arq0nModelId, ModelDownloadState>> = _downloadStates.asStateFlow()
 
     fun refresh() {
         _models.value = scanModels()
     }
 
-    fun installedFunctionGemma(): InstalledModel? =
-        _models.value.firstOrNull { it.fileName == MODEL_FILE_NAME }
-            ?: _models.value.firstOrNull()
+    fun getInstalled(id: Arq0nModelId): InstalledModel? =
+        _models.value.firstOrNull { it.id == id }
 
     private fun scanModels(): List<InstalledModel> {
-        return (modelsDir.listFiles() ?: emptyArray())
-            .filter { it.isFile && it.length() > 0L && (it.name.endsWith(".litertlm", true) || it.name.endsWith(".task", true)) }
-            .sortedBy { it.name.lowercase() }
-            .map { InstalledModel(fileName = it.name, path = it.absolutePath, sizeBytes = it.length()) }
+        return Arq0nModelId.entries.mapNotNull { spec ->
+            val f = File(modelsDir, spec.fileName)
+            if (f.isFile && f.length() > 0L) {
+                InstalledModel(id = spec, fileName = f.name, path = f.absolutePath, sizeBytes = f.length())
+            } else {
+                null
+            }
+        }
     }
 
-    suspend fun downloadFunctionGemma(): Result<InstalledModel> = withContext(Dispatchers.IO) {
-        val dest = File(modelsDir, MODEL_FILE_NAME)
-        val tmp = File(modelsDir, "$MODEL_FILE_NAME.part")
+    private fun updateDownloadState(id: Arq0nModelId, state: ModelDownloadState) {
+        _downloadStates.value = _downloadStates.value.toMutableMap().apply { put(id, state) }
+    }
+
+    suspend fun downloadModel(spec: Arq0nModelId): Result<InstalledModel> = withContext(Dispatchers.IO) {
+        val dest = File(modelsDir, spec.fileName)
+        val tmp = File(modelsDir, "${spec.fileName}.part")
 
         if (dest.exists() && dest.length() > 0L) {
             refresh()
-            _downloadState.value = ModelDownloadState.Idle
-            return@withContext Result.success(InstalledModel(dest.name, dest.absolutePath, dest.length()))
+            updateDownloadState(spec, ModelDownloadState.Idle)
+            return@withContext Result.success(InstalledModel(spec, dest.name, dest.absolutePath, dest.length()))
         }
 
-        _downloadState.value = ModelDownloadState.Downloading(
-            progress = 0f,
-            downloadedMb = 0,
-            totalMb = (MODEL_EXPECTED_BYTES / (1024L * 1024L)).toInt(),
-        )
+        val initialTotalMb = (spec.expectedBytes / (1024L * 1024L)).toInt().coerceAtLeast(1)
+        updateDownloadState(spec, ModelDownloadState.Downloading(0f, 0, initialTotalMb))
 
         runCatching {
             val request = Request.Builder()
-                .url(MODEL_DOWNLOAD_URL)
+                .url(spec.downloadUrl)
                 .header("User-Agent", "ARQ0N-Android/0.1")
                 .build()
             val call = httpClient.newCall(request)
-            activeCall = call
+            synchronized(activeCalls) { activeCalls[spec] = call }
 
+            val digest = MessageDigest.getInstance("SHA-256")
             call.execute().use { response ->
                 if (!response.isSuccessful) {
                     error("Download failed (HTTP ${response.code})")
                 }
                 val body = response.body ?: error("Empty download response")
-                val totalBytes = body.contentLength().takeIf { it > 0L } ?: MODEL_EXPECTED_BYTES
+                val totalBytes = body.contentLength().takeIf { it > 0L } ?: spec.expectedBytes
                 val totalMb = (totalBytes / (1024L * 1024L)).toInt().coerceAtLeast(1)
 
                 var downloaded = 0L
@@ -123,15 +155,19 @@ class NativeModelManager(context: Context) {
                             val read = input.read(buffer)
                             if (read == -1) break
                             output.write(buffer, 0, read)
+                            if (spec.sha256 != null) digest.update(buffer, 0, read)
                             downloaded += read
 
                             val now = System.currentTimeMillis()
                             if (now - lastEmitMs >= 150L) {
                                 lastEmitMs = now
-                                _downloadState.value = ModelDownloadState.Downloading(
-                                    progress = (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f),
-                                    downloadedMb = (downloaded / (1024L * 1024L)).toInt(),
-                                    totalMb = totalMb,
+                                updateDownloadState(
+                                    spec,
+                                    ModelDownloadState.Downloading(
+                                        progress = (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f),
+                                        downloadedMb = (downloaded / (1024L * 1024L)).toInt(),
+                                        totalMb = totalMb,
+                                    ),
                                 )
                             }
                         }
@@ -144,38 +180,43 @@ class NativeModelManager(context: Context) {
                 tmp.delete()
                 error("Downloaded file is empty")
             }
+
+            if (spec.sha256 != null) {
+                val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!actual.equals(spec.sha256, ignoreCase = true)) {
+                    tmp.delete()
+                    error("Checksum mismatch — please retry")
+                }
+            }
+
             if (dest.exists()) dest.delete()
             check(tmp.renameTo(dest)) { "Could not save model file" }
 
-            activeCall = null
+            synchronized(activeCalls) { activeCalls.remove(spec) }
             refresh()
-            _downloadState.value = ModelDownloadState.Idle
-            InstalledModel(dest.name, dest.absolutePath, dest.length())
+            updateDownloadState(spec, ModelDownloadState.Idle)
+            InstalledModel(spec, dest.name, dest.absolutePath, dest.length())
         }.onFailure { err ->
-            activeCall = null
+            synchronized(activeCalls) { activeCalls.remove(spec) }
             runCatching { tmp.delete() }
-            val msg = if (err.message?.contains("Canceled", ignoreCase = true) == true) {
-                "Download canceled"
-            } else {
-                err.message ?: "Download failed"
-            }
-            _downloadState.value = if (msg == "Download canceled") {
-                ModelDownloadState.Idle
-            } else {
-                ModelDownloadState.Error(msg)
-            }
+            val canceled = err.message?.contains("Canceled", ignoreCase = true) == true
+            updateDownloadState(
+                spec,
+                if (canceled) ModelDownloadState.Idle else ModelDownloadState.Error(err.message ?: "Download failed"),
+            )
         }
     }
 
-    fun cancelDownload() {
-        activeCall?.cancel()
-        activeCall = null
-        _downloadState.value = ModelDownloadState.Idle
+    fun cancelDownload(spec: Arq0nModelId) {
+        synchronized(activeCalls) {
+            activeCalls.remove(spec)?.cancel()
+        }
+        updateDownloadState(spec, ModelDownloadState.Idle)
     }
 
     fun deleteModel(model: InstalledModel) {
         runCatching { File(model.path).delete() }
-        _downloadState.value = ModelDownloadState.Idle
+        updateDownloadState(model.id, ModelDownloadState.Idle)
         refresh()
     }
 }

@@ -10,11 +10,13 @@ import com.freefall.android.protocol.ParsedCommand
 import com.freefall.android.protocol.RoutinePlan
 import com.freefall.android.protocol.SafetyGate
 import com.freefall.android.protocol.SessionMode
+import com.freefall.android.service.Arq0nModelId
 import com.freefall.android.service.FreefallAccessibilityService
 import com.freefall.android.service.FreefallSessionClient
 import com.freefall.android.service.InstalledModel
 import com.freefall.android.service.NativeLlmEngine
 import com.freefall.android.service.NativeModelManager
+import com.freefall.android.service.Needle3Engine
 import com.freefall.android.service.OnDeviceBrainEngine
 import com.freefall.android.service.OverlayCompanionService
 import com.freefall.android.service.ScreenCaptureService
@@ -134,6 +136,7 @@ class FreefallRuntime(private val app: Application) {
 
     val sessionClient = FreefallSessionClient(app, this)
     val modelManager = NativeModelManager(app)
+    val needleEngine = Needle3Engine()
     val nativeLlm = NativeLlmEngine(app)
     val visionCoordinator = VisionAutomationCoordinator(app)
     val offlineBrain = OnDeviceBrainEngine(this)
@@ -199,70 +202,115 @@ class FreefallRuntime(private val app: Application) {
         }
     }
 
-    fun downloadAndSetupFunctionGemma() {
+    fun downloadAndSetupModel(spec: Arq0nModelId) {
         scope.launch {
-            setStatusLabel("Downloading AI model…")
-            eventLog.add(FeedKind.SYSTEM, "Downloading FunctionGemma 270M…", NativeModelManager.MODEL_SIZE_LABEL)
-            modelManager.downloadFunctionGemma()
+            setStatusLabel("Downloading ${spec.displayName}…")
+            eventLog.add(FeedKind.SYSTEM, "Downloading ${spec.displayName}…", spec.sizeLabel)
+            modelManager.downloadModel(spec)
                 .onSuccess { model ->
-                    eventLog.add(FeedKind.SYSTEM, "FunctionGemma 270M ready", model.sizeLabel)
+                    eventLog.add(FeedKind.SYSTEM, "${spec.displayName} ready", model.sizeLabel)
                     loadNativeModel(model)
                 }
                 .onFailure { err ->
-                    setStatusLabel("Download needed")
-                    eventLog.add(FeedKind.ERROR, "Model download failed", err.message ?: "Check internet connection")
+                    updateActiveBrainLabel()
+                    eventLog.add(FeedKind.ERROR, "${spec.displayName} download failed", err.message ?: "Check internet connection")
                 }
         }
     }
 
-    fun cancelFunctionGemmaDownload() {
-        modelManager.cancelDownload()
-        setStatusLabel("Download canceled")
+    fun cancelModelDownload(spec: Arq0nModelId) {
+        modelManager.cancelDownload(spec)
+        updateActiveBrainLabel()
     }
 
     fun loadNativeModel(model: InstalledModel) {
-        settingsStore.update {
-            it.copy(
-                engineMode = BrainEngineMode.NATIVE_LLM,
-                selectedModelPath = model.path,
-                selectedModelName = NativeModelManager.MODEL_DISPLAY_NAME,
-            )
-        }
-        scope.launch {
-            val useGpu = settingsStore.state.value.useGpuBackend
-            setStatusLabel("Loading FunctionGemma…")
-            nativeLlm.loadModel(model.path, useGpu)
-                .onSuccess {
-                    setConnectionState(ConnectionStatus.DEMO, NativeModelManager.MODEL_DISPLAY_NAME)
-                    setStatusLabel("Ready")
-                    eventLog.add(
-                        FeedKind.SYSTEM,
-                        "FunctionGemma 270M ready",
-                        if (useGpu) "Running on GPU" else "Running on CPU",
+        when (model.id) {
+            Arq0nModelId.NEEDLE_3 -> {
+                scope.launch {
+                    setStatusLabel("Loading Needle 3…")
+                    needleEngine.loadModel(model.path)
+                        .onSuccess {
+                            updateActiveBrainLabel()
+                            eventLog.add(FeedKind.SYSTEM, "Needle 3 ready", "Fast tool calling active")
+                        }
+                        .onFailure { err ->
+                            updateActiveBrainLabel()
+                            eventLog.add(FeedKind.ERROR, "Needle 3 load failed", err.message ?: "Try again")
+                        }
+                }
+            }
+            Arq0nModelId.FUNCTION_GEMMA -> {
+                settingsStore.update {
+                    it.copy(
+                        engineMode = BrainEngineMode.NATIVE_LLM,
+                        selectedModelPath = model.path,
+                        selectedModelName = model.id.displayName,
                     )
                 }
-                .onFailure { err ->
-                    setStatusLabel("Model error")
-                    eventLog.add(FeedKind.ERROR, "Model load failed", err.message ?: "Try switching to CPU")
+                scope.launch {
+                    val useGpu = settingsStore.state.value.useGpuBackend
+                    setStatusLabel("Loading FunctionGemma…")
+                    nativeLlm.loadModel(model.path, useGpu)
+                        .onSuccess {
+                            updateActiveBrainLabel()
+                            eventLog.add(
+                                FeedKind.SYSTEM,
+                                "FunctionGemma 270M ready",
+                                if (useGpu) "Running on GPU" else "Running on CPU",
+                            )
+                        }
+                        .onFailure { err ->
+                            updateActiveBrainLabel()
+                            eventLog.add(FeedKind.ERROR, "FunctionGemma load failed", err.message ?: "Try CPU mode")
+                        }
                 }
+            }
         }
     }
 
     fun deleteNativeModel(model: InstalledModel) {
         scope.launch {
-            if (settingsStore.state.value.selectedModelPath == model.path) {
-                nativeLlm.unload()
-                settingsStore.update {
-                    it.copy(
-                        selectedModelPath = null,
-                        selectedModelName = null,
-                        engineMode = BrainEngineMode.NATIVE_LLM,
-                    )
+            when (model.id) {
+                Arq0nModelId.NEEDLE_3 -> needleEngine.unload()
+                Arq0nModelId.FUNCTION_GEMMA -> {
+                    if (settingsStore.state.value.selectedModelPath == model.path) {
+                        nativeLlm.unload()
+                        settingsStore.update {
+                            it.copy(
+                                selectedModelPath = null,
+                                selectedModelName = null,
+                                engineMode = BrainEngineMode.NATIVE_LLM,
+                            )
+                        }
+                    }
                 }
             }
             modelManager.deleteModel(model)
-            setStatusLabel("Download FunctionGemma")
-            eventLog.add(FeedKind.SYSTEM, "Deleted ${NativeModelManager.MODEL_DISPLAY_NAME}")
+            updateActiveBrainLabel()
+            eventLog.add(FeedKind.SYSTEM, "Deleted ${model.id.displayName}")
+        }
+    }
+
+    private fun updateActiveBrainLabel() {
+        val needleReady = needleEngine.status.value == com.freefall.android.service.NativeModelStatus.READY
+        val gemmaReady = nativeLlm.status.value == com.freefall.android.service.NativeModelStatus.READY
+        when {
+            needleReady && gemmaReady -> {
+                setConnectionState(ConnectionStatus.DEMO, "Needle 3 + FunctionGemma")
+                setStatusLabel("Ready")
+            }
+            needleReady -> {
+                setConnectionState(ConnectionStatus.DEMO, "Needle 3")
+                setStatusLabel("Ready")
+            }
+            gemmaReady -> {
+                setConnectionState(ConnectionStatus.DEMO, "FunctionGemma 270M")
+                setStatusLabel("Ready")
+            }
+            else -> {
+                setConnectionState(ConnectionStatus.DISCONNECTED, "No AI model")
+                setStatusLabel("Download AI model")
+            }
         }
     }
 
@@ -348,28 +396,29 @@ class FreefallRuntime(private val app: Application) {
         _emergencyStopped.value = false
         sessionClient.disconnect()
         val settings = settingsStore.state.value
-        val existingModel = modelManager.installedFunctionGemma()
-        val targetPath = settings.selectedModelPath?.takeIf { java.io.File(it).exists() } ?: existingModel?.path
+        val needleInstalled = modelManager.getInstalled(Arq0nModelId.NEEDLE_3)
+        val gemmaInstalled = modelManager.getInstalled(Arq0nModelId.FUNCTION_GEMMA)
 
-        if (targetPath != null) {
-            if (settings.selectedModelPath != targetPath) {
+        if (needleInstalled == null && gemmaInstalled == null) {
+            updateActiveBrainLabel()
+            return
+        }
+
+        scope.launch {
+            if (needleInstalled != null) {
+                needleEngine.loadModel(needleInstalled.path)
+            }
+            if (gemmaInstalled != null) {
                 settingsStore.update {
                     it.copy(
                         engineMode = BrainEngineMode.NATIVE_LLM,
-                        selectedModelPath = targetPath,
-                        selectedModelName = NativeModelManager.MODEL_DISPLAY_NAME,
+                        selectedModelPath = gemmaInstalled.path,
+                        selectedModelName = gemmaInstalled.id.displayName,
                     )
                 }
+                nativeLlm.loadModel(gemmaInstalled.path, settings.useGpuBackend)
             }
-            setConnectionState(ConnectionStatus.DEMO, NativeModelManager.MODEL_DISPLAY_NAME)
-            scope.launch {
-                nativeLlm.loadModel(targetPath, settings.useGpuBackend)
-                    .onSuccess { setStatusLabel("Ready") }
-                    .onFailure { setStatusLabel("Model error") }
-            }
-        } else {
-            setConnectionState(ConnectionStatus.DISCONNECTED, "Model not downloaded")
-            setStatusLabel("Download AI model")
+            updateActiveBrainLabel()
         }
     }
 

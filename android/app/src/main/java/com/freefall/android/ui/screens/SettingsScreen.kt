@@ -56,9 +56,9 @@ import com.freefall.android.BuildConfig
 import com.freefall.android.data.FreefallSettings
 import com.freefall.android.data.InstalledAppItem
 import com.freefall.android.data.ThemeMode
+import com.freefall.android.service.Arq0nModelId
 import com.freefall.android.service.InstalledModel
 import com.freefall.android.service.ModelDownloadState
-import com.freefall.android.service.NativeModelManager
 import com.freefall.android.service.NativeModelStatus
 import com.freefall.android.ui.components.Arq0nListRow
 import com.freefall.android.ui.components.Arq0nMark
@@ -79,15 +79,17 @@ fun SettingsScreen(
     settings: FreefallSettings,
     installedApps: List<InstalledAppItem>,
     installedModels: List<InstalledModel>,
-    downloadState: ModelDownloadState,
+    downloadStates: Map<Arq0nModelId, ModelDownloadState>,
+    needleStatus: NativeModelStatus,
+    needleStatusMessage: String,
     modelStatus: NativeModelStatus,
     modelStatusMessage: String,
     visionDetectorStatus: VisionDetectorStatus,
     @Suppress("UNUSED_PARAMETER") visionDetectorDetail: String,
     @Suppress("UNUSED_PARAMETER") visionDetectorSource: String,
     onUpdateSettings: ((FreefallSettings) -> FreefallSettings) -> Unit,
-    onDownloadModel: () -> Unit,
-    onCancelDownload: () -> Unit,
+    onDownloadModel: (Arq0nModelId) -> Unit,
+    onCancelDownload: (Arq0nModelId) -> Unit,
     @Suppress("UNUSED_PARAMETER") onImportVisionDetector: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onResetVisionDetector: () -> Unit,
     onLoadModel: (InstalledModel) -> Unit,
@@ -101,14 +103,16 @@ fun SettingsScreen(
     var showAppPicker by remember { mutableStateOf(false) }
     var showLicenses by remember { mutableStateOf(false) }
 
-    val installedModel = installedModels.firstOrNull { it.fileName == NativeModelManager.MODEL_FILE_NAME }
-        ?: installedModels.firstOrNull()
+    val needleReady = needleStatus == NativeModelStatus.READY
+    val gemmaReady = modelStatus == NativeModelStatus.READY
+    val anyDownloading = downloadStates.values.any { it is ModelDownloadState.Downloading }
 
     val modelRowValue = when {
-        downloadState is ModelDownloadState.Downloading -> "${(downloadState.progress * 100).toInt()}%"
-        modelStatus == NativeModelStatus.READY -> "Ready"
-        modelStatus == NativeModelStatus.LOADING -> "Loading…"
-        installedModel != null -> "Installed"
+        anyDownloading -> "Downloading"
+        needleReady && gemmaReady -> "Both ready"
+        needleReady -> "Needle 3"
+        gemmaReady -> "Gemma"
+        installedModels.isNotEmpty() -> "Installed"
         else -> "Download"
     }
 
@@ -165,7 +169,7 @@ fun SettingsScreen(
         Arq0nPanel(contentPadding = PaddingValues(0.dp)) {
             Arq0nListRow(
                 icon = Icons.Rounded.Memory,
-                title = "AI Model",
+                title = "AI Models",
                 value = modelRowValue,
                 iconTint = c.accent,
                 iconBg = c.accentMuted,
@@ -272,7 +276,7 @@ fun SettingsScreen(
         Spacer(Modifier.height(Arq0nSpacing.sm))
     }
 
-    // FunctionGemma 270M One-Click Download & Setup Sheet
+    // Dual AI Models Sheet (Needle 3 primary + FunctionGemma 270M fallback)
     if (showModelSheet) {
         ModalBottomSheet(
             onDismissRequest = { showModelSheet = false },
@@ -281,133 +285,52 @@ fun SettingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = Arq0nSpacing.lg)
                     .padding(bottom = Arq0nSpacing.xxl),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(NativeModelManager.MODEL_DISPLAY_NAME, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "${NativeModelManager.MODEL_SIZE_LABEL} • Runs offline on device",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = c.textMuted,
-                        )
-                    }
-                    when {
-                        downloadState is ModelDownloadState.Downloading -> {
-                            Arq0nStatusPill(
-                                label = "${(downloadState.progress * 100).toInt()}%",
-                                dotColor = c.accent,
-                            )
-                        }
-                        modelStatus == NativeModelStatus.READY -> {
-                            Arq0nStatusPill(label = "Ready", dotColor = c.success)
-                        }
-                        modelStatus == NativeModelStatus.LOADING -> {
-                            Arq0nStatusPill(label = "Loading", dotColor = c.accent)
-                        }
-                        installedModel != null -> {
-                            Arq0nStatusPill(label = "Installed", dotColor = c.accent)
-                        }
-                    }
+                Column {
+                    Text("AI Models", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Needle 3 runs fast. FunctionGemma backs it up.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.textMuted,
+                    )
                 }
 
-                when (downloadState) {
-                    is ModelDownloadState.Downloading -> {
-                        LinearProgressIndicator(
-                            progress = { downloadState.progress },
-                            color = c.accent,
-                            trackColor = c.surfaceElevated,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(Arq0nRadii.pill)),
-                        )
-                        Text(
-                            "Downloading… ${downloadState.downloadedMb} / ${downloadState.totalMb} MB",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = c.textMuted,
-                        )
-                        Arq0nSecondaryButton(
-                            text = "Cancel",
-                            onClick = onCancelDownload,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
+                ModelDownloadCard(
+                    spec = Arq0nModelId.NEEDLE_3,
+                    installed = installedModels.firstOrNull { it.id == Arq0nModelId.NEEDLE_3 },
+                    downloadState = downloadStates[Arq0nModelId.NEEDLE_3] ?: ModelDownloadState.Idle,
+                    engineStatus = needleStatus,
+                    statusMessage = needleStatusMessage,
+                    showCpuGpuToggle = false,
+                    useGpu = false,
+                    onToggleGpu = {},
+                    onDownload = { onDownloadModel(Arq0nModelId.NEEDLE_3) },
+                    onCancel = { onCancelDownload(Arq0nModelId.NEEDLE_3) },
+                    onActivate = { onLoadModel(it) },
+                    onDelete = { onDeleteModel(it) },
+                )
 
-                    is ModelDownloadState.Error -> {
-                        Text(
-                            downloadState.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = c.danger,
-                        )
-                        Arq0nPrimaryButton(
-                            text = "Retry Download",
-                            onClick = onDownloadModel,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-
-                    ModelDownloadState.Idle -> {
-                        if (installedModel == null) {
-                            Arq0nPrimaryButton(
-                                text = "Download (${NativeModelManager.MODEL_SIZE_LABEL})",
-                                onClick = onDownloadModel,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        } else {
-                            if (modelStatus != NativeModelStatus.READY) {
-                                Text(
-                                    modelStatusMessage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = c.textMuted,
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                listOf(false to "CPU", true to "GPU").forEach { (useGpu, label) ->
-                                    val selected = settings.useGpuBackend == useGpu
-                                    Surface(
-                                        onClick = {
-                                            onUpdateSettings { it.copy(useGpuBackend = useGpu) }
-                                            onLoadModel(installedModel)
-                                        },
-                                        shape = RoundedCornerShape(Arq0nRadii.pill),
-                                        color = if (selected) c.accentMuted else c.surfaceElevated,
-                                        border = BorderStroke(1.dp, if (selected) c.accent else c.border),
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        Text(
-                                            label,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (selected) c.accent else c.textSecondary,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.padding(vertical = 10.dp),
-                                        )
-                                    }
-                                }
-                                IconButton(onClick = { onDeleteModel(installedModel) }) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete model", tint = c.danger)
-                                }
-                            }
-                            if (modelStatus != NativeModelStatus.READY && modelStatus != NativeModelStatus.LOADING) {
-                                Arq0nPrimaryButton(
-                                    text = "Activate",
-                                    onClick = { onLoadModel(installedModel) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        }
-                    }
-                }
+                ModelDownloadCard(
+                    spec = Arq0nModelId.FUNCTION_GEMMA,
+                    installed = installedModels.firstOrNull { it.id == Arq0nModelId.FUNCTION_GEMMA },
+                    downloadState = downloadStates[Arq0nModelId.FUNCTION_GEMMA] ?: ModelDownloadState.Idle,
+                    engineStatus = modelStatus,
+                    statusMessage = modelStatusMessage,
+                    showCpuGpuToggle = true,
+                    useGpu = settings.useGpuBackend,
+                    onToggleGpu = { useGpu ->
+                        onUpdateSettings { it.copy(useGpuBackend = useGpu) }
+                        installedModels.firstOrNull { it.id == Arq0nModelId.FUNCTION_GEMMA }?.let(onLoadModel)
+                    },
+                    onDownload = { onDownloadModel(Arq0nModelId.FUNCTION_GEMMA) },
+                    onCancel = { onCancelDownload(Arq0nModelId.FUNCTION_GEMMA) },
+                    onActivate = { onLoadModel(it) },
+                    onDelete = { onDeleteModel(it) },
+                )
             }
         }
     }
@@ -542,6 +465,11 @@ fun SettingsScreen(
                         color = c.textPrimary,
                     )
                     Text(
+                        "• Cactus Compute / Needle 3 (Apache-2.0) — github.com/cactus-compute/cactus · huggingface.co/Cactus-Compute/needle3",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.textMuted,
+                    )
+                    Text(
                         "• Gemma is provided under and subject to the Gemma Terms of Use found at ai.google.dev/gemma/terms (FunctionGemma 270M fine-tune via litert-community/functiongemma-mobile-actions_q8_ekv1024.litertlm).",
                         style = MaterialTheme.typography.bodySmall,
                         color = c.textMuted,
@@ -577,5 +505,135 @@ fun SettingsScreen(
                 TextButton(onClick = { showLicenses = false }) { Text("Close", color = c.accent) }
             },
         )
+    }
+}
+
+@Composable
+private fun ModelDownloadCard(
+    spec: Arq0nModelId,
+    installed: InstalledModel?,
+    downloadState: ModelDownloadState,
+    engineStatus: NativeModelStatus,
+    statusMessage: String,
+    showCpuGpuToggle: Boolean,
+    useGpu: Boolean,
+    onToggleGpu: (Boolean) -> Unit,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+    onActivate: (InstalledModel) -> Unit,
+    onDelete: (InstalledModel) -> Unit,
+) {
+    val c = Arq0nTokens.colors
+    Arq0nPanel(
+        borderColor = if (engineStatus == NativeModelStatus.READY) c.success.copy(alpha = 0.45f) else c.border,
+        contentPadding = PaddingValues(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(spec.displayName, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "${spec.roleLabel} • ${spec.sizeLabel}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.textMuted,
+                )
+            }
+            when {
+                downloadState is ModelDownloadState.Downloading -> {
+                    Arq0nStatusPill(label = "${(downloadState.progress * 100).toInt()}%", dotColor = c.accent)
+                }
+                engineStatus == NativeModelStatus.READY -> {
+                    Arq0nStatusPill(label = "Ready", dotColor = c.success)
+                }
+                engineStatus == NativeModelStatus.LOADING -> {
+                    Arq0nStatusPill(label = "Loading", dotColor = c.accent)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        when (downloadState) {
+            is ModelDownloadState.Downloading -> {
+                LinearProgressIndicator(
+                    progress = { downloadState.progress },
+                    color = c.accent,
+                    trackColor = c.surfaceElevated,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(Arq0nRadii.pill)),
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "${downloadState.downloadedMb} / ${downloadState.totalMb} MB",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.textMuted,
+                )
+                Spacer(Modifier.height(10.dp))
+                Arq0nSecondaryButton(text = "Cancel", onClick = onCancel, modifier = Modifier.fillMaxWidth())
+            }
+
+            is ModelDownloadState.Error -> {
+                Text(downloadState.message, style = MaterialTheme.typography.bodySmall, color = c.danger)
+                Spacer(Modifier.height(8.dp))
+                Arq0nPrimaryButton(text = "Retry", onClick = onDownload, modifier = Modifier.fillMaxWidth())
+            }
+
+            ModelDownloadState.Idle -> {
+                if (installed == null) {
+                    Arq0nPrimaryButton(
+                        text = "Download (${spec.sizeLabel})",
+                        onClick = onDownload,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    if (engineStatus != NativeModelStatus.READY && statusMessage.isNotBlank()) {
+                        Text(statusMessage, style = MaterialTheme.typography.bodySmall, color = c.textMuted)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (showCpuGpuToggle) {
+                            listOf(false to "CPU", true to "GPU").forEach { (gpu, label) ->
+                                val selected = useGpu == gpu
+                                Surface(
+                                    onClick = { onToggleGpu(gpu) },
+                                    shape = RoundedCornerShape(Arq0nRadii.pill),
+                                    color = if (selected) c.accentMuted else c.surfaceElevated,
+                                    border = BorderStroke(1.dp, if (selected) c.accent else c.border),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        label,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (selected) c.accent else c.textSecondary,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 10.dp),
+                                    )
+                                }
+                            }
+                        } else if (engineStatus != NativeModelStatus.READY && engineStatus != NativeModelStatus.LOADING) {
+                            Arq0nPrimaryButton(
+                                text = "Activate",
+                                onClick = { onActivate(installed) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+                        IconButton(onClick = { onDelete(installed) }) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = c.danger)
+                        }
+                    }
+                }
+            }
+        }
     }
 }

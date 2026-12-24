@@ -154,7 +154,9 @@ class MainActivity : ComponentActivity() {
                 val routines by runtime.routinesStore.routines.collectAsState()
                 val pendingCandidate by runtime.routinesStore.pendingCandidate.collectAsState()
                 val installedModels by runtime.modelManager.models.collectAsState()
-                val downloadState by runtime.modelManager.downloadState.collectAsState()
+                val downloadStates by runtime.modelManager.downloadStates.collectAsState()
+                val needleStatus by runtime.needleEngine.status.collectAsState()
+                val needleStatusMessage by runtime.needleEngine.statusMessage.collectAsState()
                 val modelStatus by runtime.nativeLlm.status.collectAsState()
                 val modelStatusMessage by runtime.nativeLlm.statusMessage.collectAsState()
                 val visionDetectorStatus by runtime.visionCoordinator.detectionManager.status.collectAsState()
@@ -322,15 +324,17 @@ class MainActivity : ComponentActivity() {
                                     settings = settings,
                                     installedApps = installedApps,
                                     installedModels = installedModels,
-                                    downloadState = downloadState,
+                                    downloadStates = downloadStates,
+                                    needleStatus = needleStatus,
+                                    needleStatusMessage = needleStatusMessage,
                                     modelStatus = modelStatus,
                                     modelStatusMessage = modelStatusMessage,
                                     visionDetectorStatus = visionDetectorStatus,
                                     visionDetectorDetail = visionDetectorDetail,
                                     visionDetectorSource = visionDetectorSource,
                                     onUpdateSettings = { transform -> runtime.settingsStore.update(transform) },
-                                    onDownloadModel = { runtime.downloadAndSetupFunctionGemma() },
-                                    onCancelDownload = { runtime.cancelFunctionGemmaDownload() },
+                                    onDownloadModel = { spec -> runtime.downloadAndSetupModel(spec) },
+                                    onCancelDownload = { spec -> runtime.cancelModelDownload(spec) },
                                     onImportVisionDetector = { visionDetectorPickerLauncher.launch(arrayOf("*/*")) },
                                     onResetVisionDetector = { runtime.resetVisionDetectorToBundled() },
                                     onLoadModel = { model -> runtime.loadNativeModel(model) },
