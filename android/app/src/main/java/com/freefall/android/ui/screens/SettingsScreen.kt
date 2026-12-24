@@ -244,28 +244,34 @@ fun SettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = Arq0nSpacing.lg, vertical = 14.dp),
+                    .padding(horizontal = Arq0nSpacing.lg, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Arq0nMark(size = 44.dp, cornerRadius = 12.dp)
-                Spacer(Modifier.width(12.dp))
+                Arq0nMark(size = 48.dp, cornerRadius = 14.dp)
+                Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "ARQ0N",
-                        style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 2.sp),
+                        style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 2.5.sp),
                     )
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "Created and developed by ar0x",
+                        text = "Offline AI automation & voice assistant",
                         style = MaterialTheme.typography.bodySmall,
-                        color = c.accent,
+                        color = c.textMuted,
                     )
                 }
-                Text(
-                    text = "v${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = c.textMuted,
+                Arq0nStatusPill(
+                    label = "v${BuildConfig.VERSION_NAME}",
+                    dotColor = c.accent,
                 )
             }
+            HorizontalDivider(color = c.divider, modifier = Modifier.padding(horizontal = Arq0nSpacing.lg))
+            AboutInfoRow(label = "Creator & Developer", value = "ar0x", valueColor = c.accent)
+            HorizontalDivider(color = c.divider, modifier = Modifier.padding(horizontal = Arq0nSpacing.lg))
+            AboutInfoRow(label = "AI Stack", value = "Qwen3-0.6B • Needle 3")
+            HorizontalDivider(color = c.divider, modifier = Modifier.padding(horizontal = Arq0nSpacing.lg))
+            AboutInfoRow(label = "Privacy", value = "100% offline • on-device")
             HorizontalDivider(color = c.divider, modifier = Modifier.padding(start = 64.dp))
             Arq0nListRow(
                 icon = Icons.Rounded.Description,
@@ -509,6 +515,33 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = { showLicenses = false }) { Text("Close", color = c.accent) }
             },
+        )
+    }
+}
+
+@Composable
+private fun AboutInfoRow(
+    label: String,
+    value: String,
+    valueColor: androidx.compose.ui.graphics.Color? = null,
+) {
+    val c = Arq0nTokens.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Arq0nSpacing.lg, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = c.textMuted,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            color = valueColor ?: c.textPrimary,
         )
     }
 }
