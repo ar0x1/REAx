@@ -1,14 +1,16 @@
 package com.freefall.android.service
 
 import android.content.Context
-import android.net.Uri
-import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 data class InstalledModel(
     val fileName: String,
@@ -22,58 +24,55 @@ data class InstalledModel(
         }
 }
 
-data class RecommendedModel(
-    val name: String,
-    val sizeHint: String,
-    val ramHint: String,
-    val description: String,
-    val downloadPageUrl: String,
-)
+sealed interface ModelDownloadState {
+    data object Idle : ModelDownloadState
+    data class Downloading(
+        val progress: Float,
+        val downloadedMb: Int,
+        val totalMb: Int,
+    ) : ModelDownloadState
+    data class Error(val message: String) : ModelDownloadState
+}
 
 /**
- * Manages small `.litertlm` models stored privately inside `filesDir/models/`.
- * Zero Termux, zero localhost server, zero external storage permission needed.
+ * Manages the single on-device AI model (`FunctionGemma 270M` in `.litertlm` format)
+ * stored privately inside `filesDir/models/`. Supports direct one-click HTTPS download
+ * with live progress, atomic `.part` rename, and automatic selection.
  */
-class NativeModelManager(private val context: Context) {
+class NativeModelManager(context: Context) {
+    companion object {
+        const val MODEL_DISPLAY_NAME = "FunctionGemma 270M"
+        const val MODEL_FILE_NAME = "mobile-actions_q8_ekv1024.litertlm"
+        const val MODEL_EXPECTED_BYTES = 284_426_240L
+        const val MODEL_SIZE_LABEL = "271 MB"
+        const val MODEL_DOWNLOAD_URL =
+            "https://huggingface.co/litert-community/functiongemma-mobile-actions_q8_ekv1024.litertlm/resolve/main/mobile-actions_q8_ekv1024.litertlm?download=true"
+    }
+
     private val modelsDir = File(context.filesDir, "models").apply { mkdirs() }
+    private val httpClient = OkHttpClient.Builder()
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .build()
+
+    @Volatile
+    private var activeCall: Call? = null
 
     private val _models = MutableStateFlow(scanModels())
     val models: StateFlow<List<InstalledModel>> = _models.asStateFlow()
 
-    val recommendedModels = listOf(
-        RecommendedModel(
-            name = "FunctionGemma 270M",
-            sizeHint = "~280 MB",
-            ramHint = "~1 GB RAM",
-            description = "Purpose-built for structured @Tool calls — best tiny model for Android actions.",
-            downloadPageUrl = "https://huggingface.co/google/functiongemma-270m-it",
-        ),
-        RecommendedModel(
-            name = "LFM2.5-350M",
-            sizeHint = "~350 MB",
-            ramHint = "~1–1.5 GB RAM",
-            description = "Lightweight model suited for structured outputs and fast command routing.",
-            downloadPageUrl = "https://huggingface.co/litert-community",
-        ),
-        RecommendedModel(
-            name = "SmolLM2 135M",
-            sizeHint = "~140 MB",
-            ramHint = "<1 GB RAM",
-            description = "Extremely small & fast on low-end phones; best paired with Instant Rules fallback.",
-            downloadPageUrl = "https://huggingface.co/litert-community",
-        ),
-        RecommendedModel(
-            name = "Gemma 3 1B IT",
-            sizeHint = "~530 MB",
-            ramHint = "2–3 GB RAM",
-            description = "Stronger general reasoning if you want both actions and normal answers.",
-            downloadPageUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT",
-        ),
-    )
+    private val _downloadState = MutableStateFlow<ModelDownloadState>(ModelDownloadState.Idle)
+    val downloadState: StateFlow<ModelDownloadState> = _downloadState.asStateFlow()
 
     fun refresh() {
         _models.value = scanModels()
     }
+
+    fun installedFunctionGemma(): InstalledModel? =
+        _models.value.firstOrNull { it.fileName == MODEL_FILE_NAME }
+            ?: _models.value.firstOrNull()
 
     private fun scanModels(): List<InstalledModel> {
         return (modelsDir.listFiles() ?: emptyArray())
@@ -82,40 +81,101 @@ class NativeModelManager(private val context: Context) {
             .map { InstalledModel(fileName = it.name, path = it.absolutePath, sizeBytes = it.length()) }
     }
 
-    suspend fun importFromUri(uri: Uri): Result<InstalledModel> = withContext(Dispatchers.IO) {
-        runCatching {
-            val rawName = resolveFileName(uri) ?: "model-${System.currentTimeMillis()}.litertlm"
-            val safeName = rawName.replace(Regex("""[^A-Za-z0-9._-]"""), "_")
-                .let { if (it.endsWith(".litertlm", true) || it.endsWith(".task", true)) it else "$it.litertlm" }
-            val dest = File(modelsDir, safeName)
-            val tmp = File(modelsDir, "$safeName.part")
+    suspend fun downloadFunctionGemma(): Result<InstalledModel> = withContext(Dispatchers.IO) {
+        val dest = File(modelsDir, MODEL_FILE_NAME)
+        val tmp = File(modelsDir, "$MODEL_FILE_NAME.part")
 
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                tmp.outputStream().use { output ->
-                    input.copyTo(output, bufferSize = 64 * 1024)
+        if (dest.exists() && dest.length() > 0L) {
+            refresh()
+            _downloadState.value = ModelDownloadState.Idle
+            return@withContext Result.success(InstalledModel(dest.name, dest.absolutePath, dest.length()))
+        }
+
+        _downloadState.value = ModelDownloadState.Downloading(
+            progress = 0f,
+            downloadedMb = 0,
+            totalMb = (MODEL_EXPECTED_BYTES / (1024L * 1024L)).toInt(),
+        )
+
+        runCatching {
+            val request = Request.Builder()
+                .url(MODEL_DOWNLOAD_URL)
+                .header("User-Agent", "ARQ0N-Android/0.1")
+                .build()
+            val call = httpClient.newCall(request)
+            activeCall = call
+
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    error("Download failed (HTTP ${response.code})")
                 }
-            } ?: error("Could not read selected model file.")
+                val body = response.body ?: error("Empty download response")
+                val totalBytes = body.contentLength().takeIf { it > 0L } ?: MODEL_EXPECTED_BYTES
+                val totalMb = (totalBytes / (1024L * 1024L)).toInt().coerceAtLeast(1)
+
+                var downloaded = 0L
+                var lastEmitMs = 0L
+
+                body.byteStream().use { input ->
+                    tmp.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmitMs >= 150L) {
+                                lastEmitMs = now
+                                _downloadState.value = ModelDownloadState.Downloading(
+                                    progress = (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f),
+                                    downloadedMb = (downloaded / (1024L * 1024L)).toInt(),
+                                    totalMb = totalMb,
+                                )
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+            }
 
             if (tmp.length() == 0L) {
                 tmp.delete()
-                error("Selected model file is empty.")
+                error("Downloaded file is empty")
             }
             if (dest.exists()) dest.delete()
-            check(tmp.renameTo(dest)) { "Failed to finalize imported model file." }
+            check(tmp.renameTo(dest)) { "Could not save model file" }
 
+            activeCall = null
             refresh()
+            _downloadState.value = ModelDownloadState.Idle
             InstalledModel(dest.name, dest.absolutePath, dest.length())
+        }.onFailure { err ->
+            activeCall = null
+            runCatching { tmp.delete() }
+            val msg = if (err.message?.contains("Canceled", ignoreCase = true) == true) {
+                "Download canceled"
+            } else {
+                err.message ?: "Download failed"
+            }
+            _downloadState.value = if (msg == "Download canceled") {
+                ModelDownloadState.Idle
+            } else {
+                ModelDownloadState.Error(msg)
+            }
         }
+    }
+
+    fun cancelDownload() {
+        activeCall?.cancel()
+        activeCall = null
+        _downloadState.value = ModelDownloadState.Idle
     }
 
     fun deleteModel(model: InstalledModel) {
         runCatching { File(model.path).delete() }
+        _downloadState.value = ModelDownloadState.Idle
         refresh()
     }
-
-    private fun resolveFileName(uri: Uri): String? = runCatching {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0) else null
-        }
-    }.getOrNull()
 }

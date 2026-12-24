@@ -90,14 +90,6 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { }
 
-    private val modelPickerLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            runtime.importAndLoadModel(uri)
-        }
-    }
-
     private val visionDetectorPickerLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -162,6 +154,7 @@ class MainActivity : ComponentActivity() {
                 val routines by runtime.routinesStore.routines.collectAsState()
                 val pendingCandidate by runtime.routinesStore.pendingCandidate.collectAsState()
                 val installedModels by runtime.modelManager.models.collectAsState()
+                val downloadState by runtime.modelManager.downloadState.collectAsState()
                 val modelStatus by runtime.nativeLlm.status.collectAsState()
                 val modelStatusMessage by runtime.nativeLlm.statusMessage.collectAsState()
                 val visionDetectorStatus by runtime.visionCoordinator.detectionManager.status.collectAsState()
@@ -329,14 +322,15 @@ class MainActivity : ComponentActivity() {
                                     settings = settings,
                                     installedApps = installedApps,
                                     installedModels = installedModels,
-                                    recommendedModels = runtime.modelManager.recommendedModels,
+                                    downloadState = downloadState,
                                     modelStatus = modelStatus,
                                     modelStatusMessage = modelStatusMessage,
                                     visionDetectorStatus = visionDetectorStatus,
                                     visionDetectorDetail = visionDetectorDetail,
                                     visionDetectorSource = visionDetectorSource,
                                     onUpdateSettings = { transform -> runtime.settingsStore.update(transform) },
-                                    onImportModel = { modelPickerLauncher.launch(arrayOf("*/*")) },
+                                    onDownloadModel = { runtime.downloadAndSetupFunctionGemma() },
+                                    onCancelDownload = { runtime.cancelFunctionGemmaDownload() },
                                     onImportVisionDetector = { visionDetectorPickerLauncher.launch(arrayOf("*/*")) },
                                     onResetVisionDetector = { runtime.resetVisionDetectorToBundled() },
                                     onLoadModel = { model -> runtime.loadNativeModel(model) },

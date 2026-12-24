@@ -23,7 +23,6 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.RemoveRedEye
 import androidx.compose.material.icons.rounded.Security
@@ -34,10 +33,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -50,21 +48,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.freefall.android.BuildConfig
-import com.freefall.android.data.BrainEngineMode
 import com.freefall.android.data.FreefallSettings
 import com.freefall.android.data.InstalledAppItem
 import com.freefall.android.data.ThemeMode
 import com.freefall.android.service.InstalledModel
+import com.freefall.android.service.ModelDownloadState
+import com.freefall.android.service.NativeModelManager
 import com.freefall.android.service.NativeModelStatus
-import com.freefall.android.service.RecommendedModel
 import com.freefall.android.ui.components.Arq0nListRow
 import com.freefall.android.ui.components.Arq0nMark
 import com.freefall.android.ui.components.Arq0nPanel
 import com.freefall.android.ui.components.Arq0nPrimaryButton
+import com.freefall.android.ui.components.Arq0nSecondaryButton
 import com.freefall.android.ui.components.Arq0nSectionLabel
 import com.freefall.android.ui.components.Arq0nStatusPill
 import com.freefall.android.ui.components.Arq0nToggleRow
@@ -79,31 +79,37 @@ fun SettingsScreen(
     settings: FreefallSettings,
     installedApps: List<InstalledAppItem>,
     installedModels: List<InstalledModel>,
-    recommendedModels: List<RecommendedModel>,
+    downloadState: ModelDownloadState,
     modelStatus: NativeModelStatus,
     modelStatusMessage: String,
     visionDetectorStatus: VisionDetectorStatus,
-    visionDetectorDetail: String,
-    visionDetectorSource: String,
+    @Suppress("UNUSED_PARAMETER") visionDetectorDetail: String,
+    @Suppress("UNUSED_PARAMETER") visionDetectorSource: String,
     onUpdateSettings: ((FreefallSettings) -> FreefallSettings) -> Unit,
-    onImportModel: () -> Unit,
-    onImportVisionDetector: () -> Unit,
-    onResetVisionDetector: () -> Unit,
+    onDownloadModel: () -> Unit,
+    onCancelDownload: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onImportVisionDetector: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onResetVisionDetector: () -> Unit,
     onLoadModel: (InstalledModel) -> Unit,
     onDeleteModel: (InstalledModel) -> Unit,
-    onOpenUrl: (String) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onOpenUrl: (String) -> Unit,
 ) {
     val c = Arq0nTokens.colors
-    var showBrainSheet by remember { mutableStateOf(false) }
+    var showModelSheet by remember { mutableStateOf(false) }
     var showVisionSheet by remember { mutableStateOf(false) }
     var showQualitySheet by remember { mutableStateOf(false) }
     var showAppPicker by remember { mutableStateOf(false) }
     var showLicenses by remember { mutableStateOf(false) }
 
-    val brainValue = when (settings.engineMode) {
-        BrainEngineMode.ON_DEVICE -> "Offline"
-        BrainEngineMode.NATIVE_LLM -> settings.selectedModelName?.substringBefore(".") ?: "Gemma"
-        BrainEngineMode.REMOTE_BRAIN -> "Remote"
+    val installedModel = installedModels.firstOrNull { it.fileName == NativeModelManager.MODEL_FILE_NAME }
+        ?: installedModels.firstOrNull()
+
+    val modelRowValue = when {
+        downloadState is ModelDownloadState.Downloading -> "${(downloadState.progress * 100).toInt()}%"
+        modelStatus == NativeModelStatus.READY -> "Ready"
+        modelStatus == NativeModelStatus.LOADING -> "Loading…"
+        installedModel != null -> "Installed"
+        else -> "Download"
     }
 
     val visionValue = when {
@@ -122,7 +128,7 @@ fun SettingsScreen(
     ) {
         Text("Settings", style = MaterialTheme.typography.headlineMedium)
 
-        // Appearance Segmented Pill
+        // Theme Segmented Pill
         Arq0nSectionLabel("Theme")
         Surface(
             shape = RoundedCornerShape(Arq0nRadii.md),
@@ -154,16 +160,16 @@ fun SettingsScreen(
             }
         }
 
-        // Assistant Group (clean rows, deep config lives in bottom sheets!)
+        // Assistant Group
         Arq0nSectionLabel("Assistant")
         Arq0nPanel(contentPadding = PaddingValues(0.dp)) {
             Arq0nListRow(
                 icon = Icons.Rounded.Memory,
-                title = "AI Brain",
-                value = brainValue,
+                title = "AI Model",
+                value = modelRowValue,
                 iconTint = c.accent,
                 iconBg = c.accentMuted,
-                onClick = { showBrainSheet = true },
+                onClick = { showModelSheet = true },
             )
             HorizontalDivider(color = c.divider, modifier = Modifier.padding(start = 64.dp))
             Arq0nListRow(
@@ -181,7 +187,7 @@ fun SettingsScreen(
             )
         }
 
-        // Safety & Privacy Group
+        // Privacy Group
         Arq0nSectionLabel("Privacy")
         Arq0nPanel(contentPadding = PaddingValues(0.dp)) {
             Arq0nToggleRow(
@@ -228,7 +234,7 @@ fun SettingsScreen(
             )
         }
 
-        // About ARQ0N (Minimal & proud)
+        // About ARQ0N
         Arq0nSectionLabel("About")
         Arq0nPanel(contentPadding = PaddingValues(0.dp)) {
             Row(
@@ -266,154 +272,147 @@ fun SettingsScreen(
         Spacer(Modifier.height(Arq0nSpacing.sm))
     }
 
-    // AI Brain Bottom Sheet
-    if (showBrainSheet) {
+    // FunctionGemma 270M One-Click Download & Setup Sheet
+    if (showModelSheet) {
         ModalBottomSheet(
-            onDismissRequest = { showBrainSheet = false },
+            onDismissRequest = { showModelSheet = false },
             containerColor = c.surface,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = Arq0nSpacing.lg)
                     .padding(bottom = Arq0nSpacing.xxl),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text("AI Brain", style = MaterialTheme.typography.titleMedium)
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BrainEngineMode.entries.forEach { engine ->
-                        val selected = settings.engineMode == engine
-                        val shortName = when (engine) {
-                            BrainEngineMode.ON_DEVICE -> "Offline"
-                            BrainEngineMode.NATIVE_LLM -> "Gemma 270M"
-                            BrainEngineMode.REMOTE_BRAIN -> "Remote"
-                        }
-                        Surface(
-                            onClick = { onUpdateSettings { it.copy(engineMode = engine) } },
-                            shape = RoundedCornerShape(Arq0nRadii.pill),
-                            color = if (selected) c.accentMuted else c.surfaceElevated,
-                            border = BorderStroke(1.dp, if (selected) c.accent else c.border),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(
-                                text = shortName,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (selected) c.accent else c.textSecondary,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 10.dp),
-                            )
-                        }
-                    }
-                }
-
-                when (settings.engineMode) {
-                    BrainEngineMode.ON_DEVICE -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(NativeModelManager.MODEL_DISPLAY_NAME, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Runs 100% offline with zero downloads.",
+                            "${NativeModelManager.MODEL_SIZE_LABEL} • Runs offline on device",
                             style = MaterialTheme.typography.bodySmall,
                             color = c.textMuted,
                         )
                     }
-
-                    BrainEngineMode.NATIVE_LLM -> {
-                        Arq0nStatusPill(
-                            label = modelStatusMessage,
-                            dotColor = if (modelStatus == NativeModelStatus.READY) c.success else c.accent,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(false to "CPU", true to "GPU").forEach { (useGpu, label) ->
-                                val selected = settings.useGpuBackend == useGpu
-                                Surface(
-                                    onClick = {
-                                        onUpdateSettings { it.copy(useGpuBackend = useGpu) }
-                                        installedModels.firstOrNull { it.path == settings.selectedModelPath }?.let(onLoadModel)
-                                    },
-                                    shape = RoundedCornerShape(Arq0nRadii.pill),
-                                    color = if (selected) c.accentMuted else c.surfaceElevated,
-                                    border = BorderStroke(1.dp, if (selected) c.accent else c.border),
-                                ) {
-                                    Text(
-                                        label,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (selected) c.accent else c.textSecondary,
-                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                                    )
-                                }
-                            }
+                    when {
+                        downloadState is ModelDownloadState.Downloading -> {
+                            Arq0nStatusPill(
+                                label = "${(downloadState.progress * 100).toInt()}%",
+                                dotColor = c.accent,
+                            )
                         }
-                        Arq0nPrimaryButton(
-                            text = "Import .litertlm model",
-                            onClick = onImportModel,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        if (installedModels.isNotEmpty()) {
-                            installedModels.forEach { model ->
-                                val active = settings.selectedModelPath == model.path
-                                Surface(
-                                    shape = RoundedCornerShape(Arq0nRadii.sm),
-                                    color = if (active) c.accentMuted else c.surfaceElevated,
-                                    border = BorderStroke(1.dp, if (active) c.accent else c.border),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onLoadModel(model) },
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(model.fileName, style = MaterialTheme.typography.bodyMedium)
-                                            Text(model.sizeLabel, style = MaterialTheme.typography.bodySmall, color = c.textMuted)
-                                        }
-                                        IconButton(onClick = { onDeleteModel(model) }) {
-                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = c.textMuted)
-                                        }
-                                    }
-                                }
-                            }
+                        modelStatus == NativeModelStatus.READY -> {
+                            Arq0nStatusPill(label = "Ready", dotColor = c.success)
                         }
-                        HorizontalDivider(color = c.divider)
-                        Text("Recommended", style = MaterialTheme.typography.bodySmall, color = c.textMuted)
-                        recommendedModels.forEach { rec ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(rec.name, style = MaterialTheme.typography.bodyMedium)
-                                    Text("${rec.sizeHint} • ${rec.ramHint}", style = MaterialTheme.typography.bodySmall, color = c.textMuted)
-                                }
-                                IconButton(onClick = { onOpenUrl(rec.downloadPageUrl) }) {
-                                    Icon(Icons.Rounded.OpenInBrowser, contentDescription = "Download page", tint = c.accent)
-                                }
-                            }
+                        modelStatus == NativeModelStatus.LOADING -> {
+                            Arq0nStatusPill(label = "Loading", dotColor = c.accent)
+                        }
+                        installedModel != null -> {
+                            Arq0nStatusPill(label = "Installed", dotColor = c.accent)
                         }
                     }
+                }
 
-                    BrainEngineMode.REMOTE_BRAIN -> {
-                        OutlinedTextField(
-                            value = settings.brainUrl,
-                            onValueChange = { url -> onUpdateSettings { it.copy(brainUrl = url) } },
-                            label = { Text("Server URL") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(Arq0nRadii.sm),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = c.accent,
-                                unfocusedBorderColor = c.border,
-                                focusedTextColor = c.textPrimary,
-                                unfocusedTextColor = c.textPrimary,
-                            ),
+                when (downloadState) {
+                    is ModelDownloadState.Downloading -> {
+                        LinearProgressIndicator(
+                            progress = { downloadState.progress },
+                            color = c.accent,
+                            trackColor = c.surfaceElevated,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(Arq0nRadii.pill)),
                         )
+                        Text(
+                            "Downloading… ${downloadState.downloadedMb} / ${downloadState.totalMb} MB",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.textMuted,
+                        )
+                        Arq0nSecondaryButton(
+                            text = "Cancel",
+                            onClick = onCancelDownload,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    is ModelDownloadState.Error -> {
+                        Text(
+                            downloadState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.danger,
+                        )
+                        Arq0nPrimaryButton(
+                            text = "Retry Download",
+                            onClick = onDownloadModel,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    ModelDownloadState.Idle -> {
+                        if (installedModel == null) {
+                            Arq0nPrimaryButton(
+                                text = "Download (${NativeModelManager.MODEL_SIZE_LABEL})",
+                                onClick = onDownloadModel,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            if (modelStatus != NativeModelStatus.READY) {
+                                Text(
+                                    modelStatusMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = c.textMuted,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                listOf(false to "CPU", true to "GPU").forEach { (useGpu, label) ->
+                                    val selected = settings.useGpuBackend == useGpu
+                                    Surface(
+                                        onClick = {
+                                            onUpdateSettings { it.copy(useGpuBackend = useGpu) }
+                                            onLoadModel(installedModel)
+                                        },
+                                        shape = RoundedCornerShape(Arq0nRadii.pill),
+                                        color = if (selected) c.accentMuted else c.surfaceElevated,
+                                        border = BorderStroke(1.dp, if (selected) c.accent else c.border),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text(
+                                            label,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (selected) c.accent else c.textSecondary,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 10.dp),
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = { onDeleteModel(installedModel) }) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete model", tint = c.danger)
+                                }
+                            }
+                            if (modelStatus != NativeModelStatus.READY && modelStatus != NativeModelStatus.LOADING) {
+                                Arq0nPrimaryButton(
+                                    text = "Activate",
+                                    onClick = { onLoadModel(installedModel) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    // Screen Reading Bottom Sheet
+    // Screen Reading Sheet
     if (showVisionSheet) {
         ModalBottomSheet(
             onDismissRequest = { showVisionSheet = false },
@@ -458,7 +457,7 @@ fun SettingsScreen(
         }
     }
 
-    // Capture Quality Bottom Sheet
+    // Capture Quality Sheet
     if (showQualitySheet) {
         ModalBottomSheet(
             onDismissRequest = { showQualitySheet = false },
@@ -541,6 +540,11 @@ fun SettingsScreen(
                         "ARQ0N — An AI-powered Android automation application. Created and developed by ar0x.",
                         style = MaterialTheme.typography.bodySmall,
                         color = c.textPrimary,
+                    )
+                    Text(
+                        "• Gemma is provided under and subject to the Gemma Terms of Use found at ai.google.dev/gemma/terms (FunctionGemma 270M fine-tune via litert-community/functiongemma-mobile-actions_q8_ekv1024.litertlm).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.textMuted,
                     )
                     Text(
                         "• Freefall Protocol & Reference Architecture (MIT License) — github.com/walidboulanouar/freefall",

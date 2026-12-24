@@ -199,17 +199,25 @@ class FreefallRuntime(private val app: Application) {
         }
     }
 
-    fun importAndLoadModel(uri: android.net.Uri) {
+    fun downloadAndSetupFunctionGemma() {
         scope.launch {
-            eventLog.add(FeedKind.SYSTEM, "Importing model…", "Copying file into private app storage.")
-            val result = modelManager.importFromUri(uri)
-            result.onSuccess { model ->
-                eventLog.add(FeedKind.SYSTEM, "Imported ${model.fileName}", model.sizeLabel)
-                loadNativeModel(model)
-            }.onFailure { err ->
-                eventLog.add(FeedKind.ERROR, "Model import failed", err.message ?: "unknown error")
-            }
+            setStatusLabel("Downloading AI model…")
+            eventLog.add(FeedKind.SYSTEM, "Downloading FunctionGemma 270M…", NativeModelManager.MODEL_SIZE_LABEL)
+            modelManager.downloadFunctionGemma()
+                .onSuccess { model ->
+                    eventLog.add(FeedKind.SYSTEM, "FunctionGemma 270M ready", model.sizeLabel)
+                    loadNativeModel(model)
+                }
+                .onFailure { err ->
+                    setStatusLabel("Download needed")
+                    eventLog.add(FeedKind.ERROR, "Model download failed", err.message ?: "Check internet connection")
+                }
         }
+    }
+
+    fun cancelFunctionGemmaDownload() {
+        modelManager.cancelDownload()
+        setStatusLabel("Download canceled")
     }
 
     fun loadNativeModel(model: InstalledModel) {
@@ -217,21 +225,25 @@ class FreefallRuntime(private val app: Application) {
             it.copy(
                 engineMode = BrainEngineMode.NATIVE_LLM,
                 selectedModelPath = model.path,
-                selectedModelName = model.fileName,
+                selectedModelName = NativeModelManager.MODEL_DISPLAY_NAME,
             )
         }
         scope.launch {
             val useGpu = settingsStore.state.value.useGpuBackend
-            setStatusLabel("Loading model…")
+            setStatusLabel("Loading FunctionGemma…")
             nativeLlm.loadModel(model.path, useGpu)
                 .onSuccess {
-                    setConnectionState(ConnectionStatus.DEMO, "Native: ${model.fileName}")
-                    setStatusLabel("Model ready")
-                    eventLog.add(FeedKind.SYSTEM, "Native model ready", "${model.fileName} (${if (useGpu) "GPU" else "CPU"})")
+                    setConnectionState(ConnectionStatus.DEMO, NativeModelManager.MODEL_DISPLAY_NAME)
+                    setStatusLabel("Ready")
+                    eventLog.add(
+                        FeedKind.SYSTEM,
+                        "FunctionGemma 270M ready",
+                        if (useGpu) "Running on GPU" else "Running on CPU",
+                    )
                 }
                 .onFailure { err ->
-                    setStatusLabel("Offline ready")
-                    eventLog.add(FeedKind.ERROR, "Model load failed", err.message ?: "Try CPU backend or a smaller model.")
+                    setStatusLabel("Model error")
+                    eventLog.add(FeedKind.ERROR, "Model load failed", err.message ?: "Try switching to CPU")
                 }
         }
     }
@@ -244,12 +256,13 @@ class FreefallRuntime(private val app: Application) {
                     it.copy(
                         selectedModelPath = null,
                         selectedModelName = null,
-                        engineMode = BrainEngineMode.ON_DEVICE,
+                        engineMode = BrainEngineMode.NATIVE_LLM,
                     )
                 }
             }
             modelManager.deleteModel(model)
-            eventLog.add(FeedKind.SYSTEM, "Deleted ${model.fileName}")
+            setStatusLabel("Download FunctionGemma")
+            eventLog.add(FeedKind.SYSTEM, "Deleted ${NativeModelManager.MODEL_DISPLAY_NAME}")
         }
     }
 
@@ -333,40 +346,30 @@ class FreefallRuntime(private val app: Application) {
 
     fun connectOrStartDemo() {
         _emergencyStopped.value = false
+        sessionClient.disconnect()
         val settings = settingsStore.state.value
-        when (settings.engineMode) {
-            BrainEngineMode.ON_DEVICE -> {
-                sessionClient.disconnect()
-                setConnectionState(ConnectionStatus.DEMO, "Fully Offline (On-Device)")
-                setStatusLabel("Offline ready")
-                eventLog.add(
-                    FeedKind.SYSTEM,
-                    "Fully Offline mode active",
-                    "Zero internet, zero server. Reads live Accessibility elements directly on-device.",
-                )
-            }
-            BrainEngineMode.NATIVE_LLM -> {
-                sessionClient.disconnect()
-                val path = settings.selectedModelPath
-                val name = settings.selectedModelName
-                if (!path.isNullOrBlank() && !name.isNullOrBlank()) {
-                    setConnectionState(ConnectionStatus.DEMO, "Native: $name")
-                    scope.launch {
-                        nativeLlm.loadModel(path, settings.useGpuBackend)
-                    }
-                } else {
-                    setConnectionState(ConnectionStatus.DEMO, "Native Model (none imported)")
-                    setStatusLabel("Import a model")
-                    eventLog.add(
-                        FeedKind.SYSTEM,
-                        "No native model imported yet",
-                        "Open Settings → Native Model to import a small .litertlm file.",
+        val existingModel = modelManager.installedFunctionGemma()
+        val targetPath = settings.selectedModelPath?.takeIf { java.io.File(it).exists() } ?: existingModel?.path
+
+        if (targetPath != null) {
+            if (settings.selectedModelPath != targetPath) {
+                settingsStore.update {
+                    it.copy(
+                        engineMode = BrainEngineMode.NATIVE_LLM,
+                        selectedModelPath = targetPath,
+                        selectedModelName = NativeModelManager.MODEL_DISPLAY_NAME,
                     )
                 }
             }
-            BrainEngineMode.REMOTE_BRAIN -> {
-                sessionClient.connect(settings.brainUrl)
+            setConnectionState(ConnectionStatus.DEMO, NativeModelManager.MODEL_DISPLAY_NAME)
+            scope.launch {
+                nativeLlm.loadModel(targetPath, settings.useGpuBackend)
+                    .onSuccess { setStatusLabel("Ready") }
+                    .onFailure { setStatusLabel("Model error") }
             }
+        } else {
+            setConnectionState(ConnectionStatus.DISCONNECTED, "Model not downloaded")
+            setStatusLabel("Download AI model")
         }
     }
 

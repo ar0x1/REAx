@@ -21,28 +21,27 @@ enum class ThemeMode(val wire: String, val label: String) {
 enum class BrainEngineMode(val wire: String, val label: String, val description: String) {
     ON_DEVICE(
         "on-device",
-        "Instant Rules",
-        "Zero-model offline planner reading live UI elements. 0 MB download, instant.",
+        "FunctionGemma 270M",
+        "On-device FunctionGemma 270M model.",
     ),
     NATIVE_LLM(
         "native-llm",
-        "FunctionGemma",
-        "Runs a small .litertlm model natively inside ARQ0N (CPU/GPU). Fully offline.",
+        "FunctionGemma 270M",
+        "Runs FunctionGemma 270M natively on-device (CPU/GPU). Fully offline.",
     ),
     REMOTE_BRAIN(
         "remote-brain",
-        "Remote Brain",
-        "Optional WebSocket connection to an external protocol-v1 automation brain.",
+        "FunctionGemma 270M",
+        "Legacy compatibility alias.",
     );
 
     companion object {
-        fun fromWire(value: String): BrainEngineMode =
-            entries.firstOrNull { it.wire == value } ?: ON_DEVICE
+        fun fromWire(value: String): BrainEngineMode = NATIVE_LLM
     }
 }
 
 data class FreefallSettings(
-    val engineMode: BrainEngineMode = BrainEngineMode.ON_DEVICE,
+    val engineMode: BrainEngineMode = BrainEngineMode.NATIVE_LLM,
     val themeMode: ThemeMode = ThemeMode.DARK,
     val brainUrl: String = FreefallProtocol.DEFAULT_ENDPOINT,
     val selectedModelPath: String? = null,
@@ -62,7 +61,7 @@ data class FreefallSettings(
     val driveConsent: Boolean = false,
 ) {
     val captureMode: String get() = if (privateMode && !targetPackage.isNullOrBlank()) "app" else "screen"
-    val offlineDemo: Boolean get() = engineMode != BrainEngineMode.REMOTE_BRAIN
+    val offlineDemo: Boolean get() = true
 }
 
 class SettingsStore(context: Context) {

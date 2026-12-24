@@ -87,52 +87,47 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
                 else -> Unit
             }
 
-            // Native in-process FunctionGemma 270M / LiteRT-LM inference (no raw screenshots sent!).
-            val llmLines = if (settings.engineMode == BrainEngineMode.NATIVE_LLM &&
-                runtime.nativeLlm.status.value == NativeModelStatus.READY
-            ) {
-                runtime.setAgentState(com.freefall.android.data.AgentVisualState.THINKING, "Planning: $stepText")
-                runtime.setStatusLabel("Thinking (native)…")
-                runtime.nativeLlm.planCommandsFromVision(
-                    request = stepText,
-                    mode = mode,
-                    screenContext = context,
+            // Native in-process FunctionGemma 270M inference (no raw screenshots sent).
+            if (runtime.nativeLlm.status.value != NativeModelStatus.READY) {
+                runtime.setAgentState(
+                    com.freefall.android.data.AgentVisualState.FAILED,
+                    "Download FunctionGemma 270M in Settings → AI Model",
                 )
-            } else {
-                null
+                runtime.setStatusLabel("Download AI model")
+                runtime.eventLog.add(
+                    FeedKind.ERROR,
+                    "FunctionGemma 270M not ready",
+                    "Open Settings → AI Model and tap Download.",
+                )
+                return
             }
 
-            val plan = if (llmLines != null) {
+            runtime.setAgentState(com.freefall.android.data.AgentVisualState.THINKING, "Thinking…")
+            runtime.setStatusLabel("Thinking…")
+            val llmLines = runtime.nativeLlm.planCommandsFromVision(
+                request = stepText,
+                mode = mode,
+                screenContext = context,
+            )
+
+            if (llmLines.isNullOrEmpty()) {
+                runtime.setAgentState(
+                    com.freefall.android.data.AgentVisualState.FAILED,
+                    "Couldn't understand — try again",
+                )
                 runtime.eventLog.add(
-                    FeedKind.SYSTEM,
-                    "Planned by native model",
-                    "${llmLines.size} cmd(s) • ${context.elements.size} fused el (${snapshot.latencyMs}ms)",
+                    FeedKind.ERROR,
+                    "No action planned",
+                    "Try rephrasing your request.",
                 )
-                OnDevicePlanner.PlanResult(
-                    lines = llmLines,
-                    summary = "Native model step ${idx + 1}",
-                    needsRescanAfter = true,
-                )
-            } else {
-                if (settings.engineMode == BrainEngineMode.NATIVE_LLM &&
-                    runtime.nativeLlm.status.value != NativeModelStatus.READY
-                ) {
-                    runtime.eventLog.add(FeedKind.SYSTEM, "No native model loaded", "Using instant offline rules.")
-                }
-                val fusedAx = ScreenContextBuilder.toAXElements(context)
-                val basePlan = OnDevicePlanner.planStep(
-                    request = stepText,
-                    mode = mode,
-                    elements = fusedAx,
-                    installedApps = apps,
-                    frameWidth = context.screen.width,
-                    frameHeight = context.screen.height,
-                    targetPackage = snapshot.activePackage ?: settings.targetPackage,
-                )
-                // Rewrite synthetic IDs (>=1000, OCR/visual-only elements) to safe center-coordinate clicks.
-                val rewrittenLines = rewriteSyntheticElementCommands(basePlan.lines, fusedAx)
-                basePlan.copy(lines = rewrittenLines)
+                return
             }
+
+            val plan = OnDevicePlanner.PlanResult(
+                lines = llmLines,
+                summary = "FunctionGemma step ${idx + 1}",
+                needsRescanAfter = true,
+            )
 
             val cmds = plan.lines.mapIndexed { cIdx, line ->
                 WireCommand(cmdId = "local-${idx + 1}-${cIdx + 1}", line = line)
