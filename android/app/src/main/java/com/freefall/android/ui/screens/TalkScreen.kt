@@ -3,7 +3,6 @@ package com.freefall.android.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,7 +53,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -132,7 +130,7 @@ fun TalkScreen(
 
     val shortSubtitle = when {
         emergencyStopped -> "Tap orb or send a command to continue"
-        effectiveState == AgentVisualState.IDLE -> "Hold the orb to speak"
+        effectiveState == AgentVisualState.IDLE -> "Tap the orb to speak"
         else -> currentTaskLabel
     }
 
@@ -279,14 +277,8 @@ fun TalkScreen(
             Arq0nAgentStateOrb(
                 state = effectiveState,
                 size = if (hasFeed) 88.dp else 136.dp,
-                modifier = Modifier.pointerInput(Unit) {
-                    detectTapGestures(
-                        onPress = {
-                            onStartVoice()
-                            tryAwaitRelease()
-                            onStopVoice()
-                        },
-                    )
+                modifier = Modifier.clickable {
+                    if (recordingVoice) onStopVoice() else onStartVoice()
                 },
             )
             Spacer(Modifier.height(if (hasFeed) 10.dp else 16.dp))
@@ -459,29 +451,21 @@ fun TalkScreen(
                         .size(44.dp)
                         .clip(CircleShape)
                         .background(if (hasText || recordingVoice) c.accent else c.surfaceElevated)
-                        .then(
+                        .clickable {
                             if (hasText) {
-                                Modifier.clickable {
-                                    onSendText(draft)
-                                    draft = ""
-                                }
+                                onSendText(draft)
+                                draft = ""
+                            } else if (recordingVoice) {
+                                onStopVoice()
                             } else {
-                                Modifier.pointerInput(Unit) {
-                                    detectTapGestures(
-                                        onPress = {
-                                            onStartVoice()
-                                            tryAwaitRelease()
-                                            onStopVoice()
-                                        },
-                                    )
-                                }
-                            },
-                        ),
+                                onStartVoice()
+                            }
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = if (hasText) Icons.AutoMirrored.Rounded.Send else Icons.Rounded.Mic,
-                        contentDescription = if (hasText) "Send" else "Hold to talk",
+                        contentDescription = if (hasText) "Send" else if (recordingVoice) "Stop listening" else "Tap to talk",
                         tint = if (hasText || recordingVoice) c.onAccent else c.textPrimary,
                         modifier = Modifier.size(20.dp),
                     )

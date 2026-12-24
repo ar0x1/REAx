@@ -89,9 +89,10 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
 
             // Native in-process FunctionGemma 270M inference (no raw screenshots sent).
             if (runtime.nativeLlm.status.value != NativeModelStatus.READY) {
+                val msg = "Download FunctionGemma 270M in Settings → AI Model"
                 runtime.setAgentState(
                     com.freefall.android.data.AgentVisualState.FAILED,
-                    "Download FunctionGemma 270M in Settings → AI Model",
+                    msg,
                 )
                 runtime.setStatusLabel("Download AI model")
                 runtime.eventLog.add(
@@ -99,6 +100,7 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
                     "FunctionGemma 270M not ready",
                     "Open Settings → AI Model and tap Download.",
                 )
+                runtime.voiceManager.speakOffline("Please download FunctionGemma in Settings first.")
                 return
             }
 
@@ -120,6 +122,7 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
                     "No action planned",
                     "Try rephrasing your request.",
                 )
+                runtime.voiceManager.speakOffline("Sorry, I didn't understand that. Please try again.")
                 return
             }
 
