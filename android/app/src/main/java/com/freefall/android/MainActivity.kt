@@ -90,14 +90,6 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { }
 
-    private val modelPickerLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            runtime.importAndLoadModel(uri)
-        }
-    }
-
     private val visionDetectorPickerLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -162,8 +154,11 @@ class MainActivity : ComponentActivity() {
                 val routines by runtime.routinesStore.routines.collectAsState()
                 val pendingCandidate by runtime.routinesStore.pendingCandidate.collectAsState()
                 val installedModels by runtime.modelManager.models.collectAsState()
-                val modelStatus by runtime.nativeLlm.status.collectAsState()
-                val modelStatusMessage by runtime.nativeLlm.statusMessage.collectAsState()
+                val downloadStates by runtime.modelManager.downloadStates.collectAsState()
+                val needleStatus by runtime.needleEngine.status.collectAsState()
+                val needleStatusMessage by runtime.needleEngine.statusMessage.collectAsState()
+                val modelStatus by runtime.qwenChat.status.collectAsState()
+                val modelStatusMessage by runtime.qwenChat.statusMessage.collectAsState()
                 val visionDetectorStatus by runtime.visionCoordinator.detectionManager.status.collectAsState()
                 val visionDetectorDetail by runtime.visionCoordinator.detectionManager.statusDetail.collectAsState()
                 val visionDetectorSource by runtime.visionCoordinator.detectionManager.activeSource.collectAsState()
@@ -207,28 +202,28 @@ class MainActivity : ComponentActivity() {
                                         onClick = { selectedTab = 0 },
                                         colors = navColors,
                                         icon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
-                                        label = { Text("CONTROL", style = MaterialTheme.typography.labelSmall) },
+                                        label = { Text("Home", style = MaterialTheme.typography.labelSmall) },
                                     )
                                     NavigationBarItem(
                                         selected = selectedTab == 1,
                                         onClick = { selectedTab = 1 },
                                         colors = navColors,
                                         icon = { Icon(Icons.Rounded.AccountTree, contentDescription = null) },
-                                        label = { Text("WORKFLOWS", style = MaterialTheme.typography.labelSmall) },
+                                        label = { Text("Saved", style = MaterialTheme.typography.labelSmall) },
                                     )
                                     NavigationBarItem(
                                         selected = selectedTab == 2,
                                         onClick = { selectedTab = 2 },
                                         colors = navColors,
                                         icon = { Icon(Icons.Rounded.Security, contentDescription = null) },
-                                        label = { Text("SETUP", style = MaterialTheme.typography.labelSmall) },
+                                        label = { Text("Setup", style = MaterialTheme.typography.labelSmall) },
                                     )
                                     NavigationBarItem(
                                         selected = selectedTab == 3,
                                         onClick = { selectedTab = 3 },
                                         colors = navColors,
                                         icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
-                                        label = { Text("SETTINGS", style = MaterialTheme.typography.labelSmall) },
+                                        label = { Text("Settings", style = MaterialTheme.typography.labelSmall) },
                                     )
                                 }
                             }
@@ -329,14 +324,17 @@ class MainActivity : ComponentActivity() {
                                     settings = settings,
                                     installedApps = installedApps,
                                     installedModels = installedModels,
-                                    recommendedModels = runtime.modelManager.recommendedModels,
+                                    downloadStates = downloadStates,
+                                    needleStatus = needleStatus,
+                                    needleStatusMessage = needleStatusMessage,
                                     modelStatus = modelStatus,
                                     modelStatusMessage = modelStatusMessage,
                                     visionDetectorStatus = visionDetectorStatus,
                                     visionDetectorDetail = visionDetectorDetail,
                                     visionDetectorSource = visionDetectorSource,
                                     onUpdateSettings = { transform -> runtime.settingsStore.update(transform) },
-                                    onImportModel = { modelPickerLauncher.launch(arrayOf("*/*")) },
+                                    onDownloadModel = { spec -> runtime.downloadAndSetupModel(spec) },
+                                    onCancelDownload = { spec -> runtime.cancelModelDownload(spec) },
                                     onImportVisionDetector = { visionDetectorPickerLauncher.launch(arrayOf("*/*")) },
                                     onResetVisionDetector = { runtime.resetVisionDetectorToBundled() },
                                     onLoadModel = { model -> runtime.loadNativeModel(model) },
@@ -366,7 +364,10 @@ class MainActivity : ComponentActivity() {
         runtime.voiceManager.release()
         if (!isChangingConfigurations) {
             runtime.visionCoordinator.release()
-            runtime.scope.launch { runtime.nativeLlm.unload() }
+            runtime.scope.launch {
+                runtime.needleEngine.unload()
+                runtime.qwenChat.unload()
+            }
         }
         super.onDestroy()
     }

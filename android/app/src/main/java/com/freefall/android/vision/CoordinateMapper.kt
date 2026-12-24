@@ -4,7 +4,7 @@ import com.freefall.android.protocol.FrameMapper
 
 /**
  * Unified coordinate mapping, normalization, bounds validation, and ambiguity
- * detection shared by Vision fusion, FunctionGemma tool calls, and gesture execution.
+ * detection shared by Vision fusion, Needle 3 tool calls, and gesture execution.
  */
 class ActionCoordinateMapper(
     val screenWidth: Int,

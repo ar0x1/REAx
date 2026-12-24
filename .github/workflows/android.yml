@@ -48,6 +48,33 @@ jobs:
             echo "Bundled UI detector already present."
           fi
 
+      - name: Fetch Cactus/Needle 3 Android arm64 engine (libcactus.a + cactus.h)
+        continue-on-error: true
+        run: |
+          DEST="android/app/src/main/cpp/prebuilt/arm64-v8a"
+          mkdir -p "$DEST"
+          REV="7a7cdaecce37d83bea9060a1b8be81daba02c00c"
+          BASE="https://huggingface.co/Cactus-Compute/cactus/resolve/${REV}/releases/4.2.2/android-arm64"
+          curl -fSL "$BASE/cactus.h?download=true" -o "$DEST/cactus.h"
+          curl -fSL "$BASE/libcactus.a?download=true" -o "$DEST/libcactus.a"
+          ls -lh "$DEST"
+          echo "::notice title=Needle 3 Engine Bundled::$(ls -lh "$DEST/libcactus.a" "$DEST/cactus.h" | tr '\n' ' ')"
+
+      - name: Fetch llama.cpp source for Qwen3-0.6B Q4_K_M chat engine
+        continue-on-error: true
+        run: |
+          LLAMA_DIR="android/app/src/main/cpp/llama.cpp"
+          LLAMA_REV="38eff1303a14f3a2e8fd0f8a3258622b5d633299"
+          if [ ! -f "$LLAMA_DIR/include/llama.h" ]; then
+            mkdir -p "$LLAMA_DIR"
+            git -C "$LLAMA_DIR" init
+            git -C "$LLAMA_DIR" remote add origin https://github.com/ggml-org/llama.cpp.git
+            git -C "$LLAMA_DIR" fetch --depth 1 origin "$LLAMA_REV"
+            git -C "$LLAMA_DIR" checkout FETCH_HEAD
+          fi
+          ls -lh "$LLAMA_DIR/include/llama.h"
+          echo "::notice title=llama.cpp Fetched::rev ${LLAMA_REV}"
+
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
@@ -62,7 +89,7 @@ jobs:
           echo "Using sdkmanager: $SDKMGR"
           if [ -n "$SDKMGR" ]; then
             yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
-            "$SDKMGR" "platform-tools" "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
+            "$SDKMGR" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1" "ndk;27.2.12479018" > /dev/null 2>&1 || true
           fi
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"

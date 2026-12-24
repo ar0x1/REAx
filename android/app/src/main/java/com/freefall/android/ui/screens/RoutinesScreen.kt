@@ -10,14 +10,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -25,10 +31,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.freefall.android.protocol.RoutinePlan
 import com.freefall.android.ui.components.Arq0nEmptyState
+import com.freefall.android.ui.components.Arq0nIconTile
 import com.freefall.android.ui.components.Arq0nPanel
 import com.freefall.android.ui.components.Arq0nPrimaryButton
 import com.freefall.android.ui.components.Arq0nSecondaryButton
-import com.freefall.android.ui.components.Arq0nSectionLabel
 import com.freefall.android.ui.theme.Arq0nSpacing
 import com.freefall.android.ui.theme.Arq0nTokens
 
@@ -46,46 +52,40 @@ fun RoutinesScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(c.canvas)
-            .padding(horizontal = Arq0nSpacing.lg, vertical = Arq0nSpacing.md),
+            .padding(horizontal = Arq0nSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(Arq0nSpacing.md),
+        contentPadding = PaddingValues(vertical = Arq0nSpacing.lg),
     ) {
         item {
-            Text("Workflows", style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Saved workflows store semantic roles and labels only — never coordinates, element IDs, or password text.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            Spacer(Modifier.height(Arq0nSpacing.md))
-            Arq0nSectionLabel(title = "Saved Library", trailing = "${routines.size} TOTAL")
+            Column {
+                Text("Saved", style = MaterialTheme.typography.headlineMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (routines.isEmpty()) "Your one-tap shortcuts" else "${routines.size} shortcuts ready",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.textMuted,
+                )
+            }
         }
 
         if (pendingCandidate != null) {
             item {
                 Arq0nPanel(
-                    borderColor = c.accent,
+                    borderColor = c.accent.copy(alpha = 0.5f),
                     backgroundColor = c.accentMuted,
                 ) {
-                    Text(
-                        "REVIEW CANDIDATE",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = c.accent,
-                    )
+                    Text("Save this shortcut?", style = MaterialTheme.typography.bodySmall, color = c.accent)
                     Spacer(Modifier.height(6.dp))
                     Text(pendingCandidate.request, style = MaterialTheme.typography.titleMedium)
-                    Text("Target: ${pendingCandidate.target}", style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.height(8.dp))
-                    pendingCandidate.steps.forEachIndexed { idx, step ->
-                        Text(
-                            "${idx + 1}. ${step.action} ${step.role.orEmpty()} \"${step.label.orEmpty()}\"",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = c.textPrimary,
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "${pendingCandidate.steps.size} steps • ${pendingCandidate.target}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.textMuted,
+                    )
+                    Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Arq0nPrimaryButton(text = "Save Workflow", onClick = onApproveCandidate)
-                        Arq0nSecondaryButton(text = "Dismiss", onClick = onDismissCandidate)
+                        Arq0nPrimaryButton(text = "Save", onClick = onApproveCandidate, modifier = Modifier.weight(1f))
+                        Arq0nSecondaryButton(text = "Skip", onClick = onDismissCandidate, modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -94,8 +94,9 @@ fun RoutinesScreen(
         if (routines.isEmpty()) {
             item {
                 Arq0nEmptyState(
-                    title = "No saved workflows yet",
-                    subtitle = "Complete actions in Private Mode to propose reusable workflows for ARQ0N, then approve them here.",
+                    icon = Icons.Rounded.AutoAwesome,
+                    title = "No shortcuts yet",
+                    subtitle = "Complete a task once and ARQ0N will offer to save it here.",
                 )
             }
         } else {
@@ -107,20 +108,36 @@ fun RoutinesScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Arq0nIconTile(
+                            icon = Icons.Rounded.Bolt,
+                            tint = c.accent,
+                            containerColor = c.accentMuted,
+                            size = 40.dp,
+                        )
+                        Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(plan.request, style = MaterialTheme.typography.titleMedium)
-                            Spacer(Modifier.height(2.dp))
                             Text(
-                                "${plan.target} • ${plan.steps.size} STEPS",
-                                style = MaterialTheme.typography.labelSmall,
+                                "${plan.steps.size} steps",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = c.textMuted,
                             )
                         }
-                        IconButton(onClick = { onRunRoutine(plan) }) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Run workflow", tint = c.accent)
+                        Surface(
+                            onClick = { onRunRoutine(plan) },
+                            shape = CircleShape,
+                            color = c.accent,
+                            modifier = Modifier.size(38.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.PlayArrow,
+                                contentDescription = "Run",
+                                tint = c.onAccent,
+                                modifier = Modifier.padding(8.dp),
+                            )
                         }
                         IconButton(onClick = { onDeleteRoutine(plan) }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "Delete workflow", tint = c.textSecondary)
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = c.textMuted)
                         }
                     }
                 }

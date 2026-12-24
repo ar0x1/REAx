@@ -10,11 +10,13 @@ import com.freefall.android.protocol.ParsedCommand
 import com.freefall.android.protocol.RoutinePlan
 import com.freefall.android.protocol.SafetyGate
 import com.freefall.android.protocol.SessionMode
+import com.freefall.android.service.Arq0nModelId
 import com.freefall.android.service.FreefallAccessibilityService
 import com.freefall.android.service.FreefallSessionClient
 import com.freefall.android.service.InstalledModel
-import com.freefall.android.service.NativeLlmEngine
+import com.freefall.android.service.QwenChatEngine
 import com.freefall.android.service.NativeModelManager
+import com.freefall.android.service.Needle3Engine
 import com.freefall.android.service.OnDeviceBrainEngine
 import com.freefall.android.service.OverlayCompanionService
 import com.freefall.android.service.ScreenCaptureService
@@ -131,10 +133,12 @@ class FreefallRuntime(private val app: Application) {
 
     private var pendingResumeCommand: String? = null
     private var activeInputJob: Job? = null
+    private var autoSetupTriggered = false
 
     val sessionClient = FreefallSessionClient(app, this)
     val modelManager = NativeModelManager(app)
-    val nativeLlm = NativeLlmEngine(app)
+    val needleEngine = Needle3Engine()
+    val qwenChat = QwenChatEngine()
     val visionCoordinator = VisionAutomationCoordinator(app)
     val offlineBrain = OnDeviceBrainEngine(this)
     val voiceManager = VoiceAudioManager(app, this)
@@ -199,57 +203,115 @@ class FreefallRuntime(private val app: Application) {
         }
     }
 
-    fun importAndLoadModel(uri: android.net.Uri) {
+    fun downloadAndSetupModel(spec: Arq0nModelId) {
         scope.launch {
-            eventLog.add(FeedKind.SYSTEM, "Importing model…", "Copying file into private app storage.")
-            val result = modelManager.importFromUri(uri)
-            result.onSuccess { model ->
-                eventLog.add(FeedKind.SYSTEM, "Imported ${model.fileName}", model.sizeLabel)
-                loadNativeModel(model)
-            }.onFailure { err ->
-                eventLog.add(FeedKind.ERROR, "Model import failed", err.message ?: "unknown error")
-            }
+            setStatusLabel("Downloading ${spec.displayName}…")
+            eventLog.add(FeedKind.SYSTEM, "Downloading ${spec.displayName}…", spec.sizeLabel)
+            modelManager.downloadModel(spec)
+                .onSuccess { model ->
+                    eventLog.add(FeedKind.SYSTEM, "${spec.displayName} ready", model.sizeLabel)
+                    loadNativeModel(model)
+                }
+                .onFailure { err ->
+                    updateActiveBrainLabel()
+                    eventLog.add(FeedKind.ERROR, "${spec.displayName} download failed", err.message ?: "Check internet connection")
+                }
         }
     }
 
+    fun cancelModelDownload(spec: Arq0nModelId) {
+        modelManager.cancelDownload(spec)
+        updateActiveBrainLabel()
+    }
+
     fun loadNativeModel(model: InstalledModel) {
-        settingsStore.update {
-            it.copy(
-                engineMode = BrainEngineMode.NATIVE_LLM,
-                selectedModelPath = model.path,
-                selectedModelName = model.fileName,
-            )
-        }
-        scope.launch {
-            val useGpu = settingsStore.state.value.useGpuBackend
-            setStatusLabel("Loading model…")
-            nativeLlm.loadModel(model.path, useGpu)
-                .onSuccess {
-                    setConnectionState(ConnectionStatus.DEMO, "Native: ${model.fileName}")
-                    setStatusLabel("Model ready")
-                    eventLog.add(FeedKind.SYSTEM, "Native model ready", "${model.fileName} (${if (useGpu) "GPU" else "CPU"})")
+        when (model.id) {
+            Arq0nModelId.NEEDLE_3 -> {
+                scope.launch {
+                    setStatusLabel("Loading Needle 3…")
+                    needleEngine.loadModel(model.path)
+                        .onSuccess {
+                            updateActiveBrainLabel()
+                            eventLog.add(FeedKind.SYSTEM, "Needle 3 ready", "Fast tool calling active")
+                        }
+                        .onFailure { err ->
+                            updateActiveBrainLabel()
+                            eventLog.add(FeedKind.ERROR, "Needle 3 load failed", err.message ?: "Try again")
+                        }
                 }
-                .onFailure { err ->
-                    setStatusLabel("Offline ready")
-                    eventLog.add(FeedKind.ERROR, "Model load failed", err.message ?: "Try CPU backend or a smaller model.")
+            }
+            Arq0nModelId.QWEN3_CHAT -> {
+                settingsStore.update {
+                    it.copy(
+                        engineMode = BrainEngineMode.NATIVE_LLM,
+                        selectedModelPath = model.path,
+                        selectedModelName = model.id.displayName,
+                    )
                 }
+                scope.launch {
+                    val ctxSize = settingsStore.state.value.chatContextSize
+                    setStatusLabel("Loading Qwen3-0.6B…")
+                    qwenChat.loadModel(model.path, contextSize = ctxSize)
+                        .onSuccess {
+                            updateActiveBrainLabel()
+                            eventLog.add(
+                                FeedKind.SYSTEM,
+                                "Qwen3-0.6B ready",
+                                "Chat mode (${ctxSize / 1024}K context • non-thinking)",
+                            )
+                        }
+                        .onFailure { err ->
+                            updateActiveBrainLabel()
+                            eventLog.add(FeedKind.ERROR, "Qwen3-0.6B load failed", err.message ?: "Try again")
+                        }
+                }
+            }
         }
     }
 
     fun deleteNativeModel(model: InstalledModel) {
         scope.launch {
-            if (settingsStore.state.value.selectedModelPath == model.path) {
-                nativeLlm.unload()
-                settingsStore.update {
-                    it.copy(
-                        selectedModelPath = null,
-                        selectedModelName = null,
-                        engineMode = BrainEngineMode.ON_DEVICE,
-                    )
+            when (model.id) {
+                Arq0nModelId.NEEDLE_3 -> needleEngine.unload()
+                Arq0nModelId.QWEN3_CHAT -> {
+                    if (settingsStore.state.value.selectedModelPath == model.path) {
+                        qwenChat.unload()
+                        settingsStore.update {
+                            it.copy(
+                                selectedModelPath = null,
+                                selectedModelName = null,
+                                engineMode = BrainEngineMode.NATIVE_LLM,
+                            )
+                        }
+                    }
                 }
             }
             modelManager.deleteModel(model)
-            eventLog.add(FeedKind.SYSTEM, "Deleted ${model.fileName}")
+            updateActiveBrainLabel()
+            eventLog.add(FeedKind.SYSTEM, "Deleted ${model.id.displayName}")
+        }
+    }
+
+    private fun updateActiveBrainLabel() {
+        val needleReady = needleEngine.status.value == com.freefall.android.service.NativeModelStatus.READY
+        val qwenReady = qwenChat.status.value == com.freefall.android.service.NativeModelStatus.READY
+        when {
+            needleReady && qwenReady -> {
+                setConnectionState(ConnectionStatus.DEMO, "Needle 3 + Qwen3-0.6B")
+                setStatusLabel("Ready")
+            }
+            needleReady -> {
+                setConnectionState(ConnectionStatus.DEMO, "Needle 3 (actions)")
+                setStatusLabel("Ready")
+            }
+            qwenReady -> {
+                setConnectionState(ConnectionStatus.DEMO, "Qwen3-0.6B (chat)")
+                setStatusLabel("Ready")
+            }
+            else -> {
+                setConnectionState(ConnectionStatus.DISCONNECTED, "No AI model")
+                setStatusLabel("Download AI model")
+            }
         }
     }
 
@@ -333,39 +395,64 @@ class FreefallRuntime(private val app: Application) {
 
     fun connectOrStartDemo() {
         _emergencyStopped.value = false
+        sessionClient.disconnect()
         val settings = settingsStore.state.value
-        when (settings.engineMode) {
-            BrainEngineMode.ON_DEVICE -> {
-                sessionClient.disconnect()
-                setConnectionState(ConnectionStatus.DEMO, "Fully Offline (On-Device)")
-                setStatusLabel("Offline ready")
-                eventLog.add(
-                    FeedKind.SYSTEM,
-                    "Fully Offline mode active",
-                    "Zero internet, zero server. Reads live Accessibility elements directly on-device.",
-                )
-            }
-            BrainEngineMode.NATIVE_LLM -> {
-                sessionClient.disconnect()
-                val path = settings.selectedModelPath
-                val name = settings.selectedModelName
-                if (!path.isNullOrBlank() && !name.isNullOrBlank()) {
-                    setConnectionState(ConnectionStatus.DEMO, "Native: $name")
-                    scope.launch {
-                        nativeLlm.loadModel(path, settings.useGpuBackend)
+        val needleInstalled = modelManager.getInstalled(Arq0nModelId.NEEDLE_3)
+        val qwenInstalled = modelManager.getInstalled(Arq0nModelId.QWEN3_CHAT)
+        val shouldAutoDownload = !autoSetupTriggered
+        autoSetupTriggered = true
+
+        scope.launch {
+            // 1. Auto-load or auto-download Needle 3 (actions, 35 MB)
+            if (needleInstalled != null) {
+                needleEngine.loadModel(needleInstalled.path)
+            } else if (shouldAutoDownload) {
+                setStatusLabel("Setting up Needle 3…")
+                setAgentState(AgentVisualState.PROCESSING, "Setting up Needle 3 (35 MB)…")
+                modelManager.downloadModel(Arq0nModelId.NEEDLE_3)
+                    .onSuccess { model ->
+                        needleEngine.loadModel(model.path)
+                        updateActiveBrainLabel()
                     }
-                } else {
-                    setConnectionState(ConnectionStatus.DEMO, "Native Model (none imported)")
-                    setStatusLabel("Import a model")
-                    eventLog.add(
-                        FeedKind.SYSTEM,
-                        "No native model imported yet",
-                        "Open Settings → Native Model to import a small .litertlm file.",
+            }
+            updateActiveBrainLabel()
+
+            // 2. Auto-load or auto-download Qwen3-0.6B Q4_K_M (chat, 397 MB) sequentially
+            if (qwenInstalled != null) {
+                settingsStore.update {
+                    it.copy(
+                        engineMode = BrainEngineMode.NATIVE_LLM,
+                        selectedModelPath = qwenInstalled.path,
+                        selectedModelName = qwenInstalled.id.displayName,
                     )
                 }
+                qwenChat.loadModel(qwenInstalled.path, contextSize = settings.chatContextSize)
+            } else if (shouldAutoDownload) {
+                val needleReady = needleEngine.status.value == com.freefall.android.service.NativeModelStatus.READY
+                setStatusLabel(if (needleReady) "Ready • downloading Qwen3…" else "Setting up Qwen3-0.6B…")
+                if (!needleReady) {
+                    setAgentState(AgentVisualState.PROCESSING, "Setting up Qwen3-0.6B (397 MB)…")
+                }
+                modelManager.downloadModel(Arq0nModelId.QWEN3_CHAT)
+                    .onSuccess { model ->
+                        settingsStore.update {
+                            it.copy(
+                                engineMode = BrainEngineMode.NATIVE_LLM,
+                                selectedModelPath = model.path,
+                                selectedModelName = model.id.displayName,
+                            )
+                        }
+                        qwenChat.loadModel(model.path, contextSize = settings.chatContextSize)
+                    }
             }
-            BrainEngineMode.REMOTE_BRAIN -> {
-                sessionClient.connect(settings.brainUrl)
+            updateActiveBrainLabel()
+            if (agentState.value == AgentVisualState.PROCESSING) {
+                val anyReady = needleEngine.status.value == com.freefall.android.service.NativeModelStatus.READY ||
+                    qwenChat.status.value == com.freefall.android.service.NativeModelStatus.READY
+                setAgentState(
+                    if (anyReady) AgentVisualState.IDLE else AgentVisualState.FAILED,
+                    if (anyReady) "Tap the orb to speak" else "Check internet to finish setup",
+                )
             }
         }
     }

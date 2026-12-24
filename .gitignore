@@ -1,1 +1,3 @@
 __pycache__/
+android/app/src/main/cpp/prebuilt/
+android/app/src/main/cpp/llama.cpp/
