@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Freefall</string>
+    <string name="accessibility_service_label">Freefall Control &amp; Elements</string>
+    <string name="accessibility_service_description">Reads on-screen UI elements (never password field text), performs gestures only when enabled in Background or Drive mode, and listens for double Volume Down as an emergency STOP.</string>
+    <string name="capture_notification_channel">Screen capture</string>
+    <string name="capture_notification_title">Freefall screen stream active</string>
+    <string name="capture_notification_text">Streaming frames to your selected Freefall brain. Tap Stop to end.</string>
+    <string name="action_stop">Stop</string>
+</resources>
