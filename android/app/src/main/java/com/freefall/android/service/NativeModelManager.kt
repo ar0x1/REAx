@@ -13,6 +13,13 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
+enum class NativeModelStatus {
+    UNLOADED,
+    LOADING,
+    READY,
+    ERROR,
+}
+
 enum class Arq0nModelId(
     val displayName: String,
     val fileName: String,
@@ -27,18 +34,18 @@ enum class Arq0nModelId(
         fileName = "needle3.cact",
         expectedBytes = 35_300_000L,
         sizeLabel = "35 MB",
-        roleLabel = "Primary • Fast tool calling",
+        roleLabel = "Actions • Tool calling",
         downloadUrl = "https://huggingface.co/Cactus-Compute/needle3/resolve/d6c7d6a2e9655505e0f8e23339356dd1705900eb/needle3.cact?download=true",
         sha256 = "c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38",
     ),
-    FUNCTION_GEMMA(
-        displayName = "FunctionGemma 270M",
-        fileName = "mobile-actions_q8_ekv1024.litertlm",
-        expectedBytes = 284_426_240L,
-        sizeLabel = "271 MB",
-        roleLabel = "Fallback • Smart reasoning",
-        downloadUrl = "https://huggingface.co/litert-community/functiongemma-mobile-actions_q8_ekv1024.litertlm/resolve/main/mobile-actions_q8_ekv1024.litertlm?download=true",
-        sha256 = "92109695f911d1872fa8ae07c1e3ff0ed70f2c3d1690d410ec6db8587c2ab409",
+    QWEN3_CHAT(
+        displayName = "Qwen3-0.6B Q4_K_M",
+        fileName = "Qwen3-0.6B-Q4_K_M.gguf",
+        expectedBytes = 397_000_000L,
+        sizeLabel = "397 MB",
+        roleLabel = "Chat • Non-thinking mode",
+        downloadUrl = "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/f2d6f9ca53a254cc379437c49e4b2eb447f779df/Qwen3-0.6B-Q4_K_M.gguf?download=true",
+        sha256 = "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
     ),
 }
 
@@ -66,15 +73,15 @@ sealed interface ModelDownloadState {
 }
 
 /**
- * Manages ARQ0N's two cooperating on-device AI models stored privately in `filesDir/models/`:
- * 1. Needle 3 (`needle3.cact`, 35 MB) — primary fast grammar-constrained tool caller
- * 2. FunctionGemma 270M (`mobile-actions_q8_ekv1024.litertlm`, 271 MB) — fallback reasoning engine
+ * Manages ARQ0N's two dedicated on-device AI models stored privately in `filesDir/models/`:
+ * 1. Needle 3 (`needle3.cact`, 35 MB) — handles ALL tool calling and phone actions
+ * 2. Qwen3-0.6B Q4_K_M (`Qwen3-0.6B-Q4_K_M.gguf`, 397 MB) — handles normal non-thinking chat
  */
 class NativeModelManager(context: Context) {
     companion object {
-        const val MODEL_DISPLAY_NAME = "FunctionGemma 270M"
-        const val MODEL_FILE_NAME = "mobile-actions_q8_ekv1024.litertlm"
-        const val MODEL_SIZE_LABEL = "271 MB"
+        const val MODEL_DISPLAY_NAME = "Qwen3-0.6B Q4_K_M"
+        const val MODEL_FILE_NAME = "Qwen3-0.6B-Q4_K_M.gguf"
+        const val MODEL_SIZE_LABEL = "397 MB"
     }
 
     private val modelsDir = File(context.filesDir, "models").apply { mkdirs() }

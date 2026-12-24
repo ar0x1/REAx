@@ -5,7 +5,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /**
- * Builds compact structured JSON screen context for FunctionGemma 270M and
+ * Builds compact structured JSON screen context for Needle 3 and Qwen3-0.6B chat
  * logging/debugging without ever sending raw screenshots to the LLM.
  */
 object ScreenContextBuilder {
@@ -20,7 +20,7 @@ object ScreenContextBuilder {
 
     /**
      * Compact line-oriented representation optimized for tiny on-device LLMs
-     * (FunctionGemma 270M token budget).
+     * (on-device token budget).
      */
     fun toCompactPrompt(context: ScreenContext, maxItems: Int = 40): String = buildString {
         val stateSuffix = if (context.captureState != ScreenCaptureState.OK) " state=${context.captureState.name}" else ""

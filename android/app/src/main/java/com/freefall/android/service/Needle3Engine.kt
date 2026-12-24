@@ -32,9 +32,8 @@ data class NeedleDecision(
 /**
  * On-device Needle 3 engine (Cactus Compute, Apache-2.0, ~35 MB `.cact`).
  * Fast, grammar-constrained JSON tool calling with calibrated confidence gating:
- * - confidence >= 0.70  -> execute immediately (through SafetyGate)
- * - 0.40 <= conf < 0.70 -> escalate to FunctionGemma 270M if available, else ask user
- * - empty / < 0.40      -> escalate to FunctionGemma 270M
+ * - Needle 3 handles ALL tool calls and phone actions.
+ * - Normal conversation / Q&A is handled separately by Qwen3-0.6B Q4_K_M (non-thinking mode).
  */
 class Needle3Engine {
     companion object {

@@ -157,8 +157,8 @@ class MainActivity : ComponentActivity() {
                 val downloadStates by runtime.modelManager.downloadStates.collectAsState()
                 val needleStatus by runtime.needleEngine.status.collectAsState()
                 val needleStatusMessage by runtime.needleEngine.statusMessage.collectAsState()
-                val modelStatus by runtime.nativeLlm.status.collectAsState()
-                val modelStatusMessage by runtime.nativeLlm.statusMessage.collectAsState()
+                val modelStatus by runtime.qwenChat.status.collectAsState()
+                val modelStatusMessage by runtime.qwenChat.statusMessage.collectAsState()
                 val visionDetectorStatus by runtime.visionCoordinator.detectionManager.status.collectAsState()
                 val visionDetectorDetail by runtime.visionCoordinator.detectionManager.statusDetail.collectAsState()
                 val visionDetectorSource by runtime.visionCoordinator.detectionManager.activeSource.collectAsState()
@@ -364,7 +364,10 @@ class MainActivity : ComponentActivity() {
         runtime.voiceManager.release()
         if (!isChangingConfigurations) {
             runtime.visionCoordinator.release()
-            runtime.scope.launch { runtime.nativeLlm.unload() }
+            runtime.scope.launch {
+                runtime.needleEngine.unload()
+                runtime.qwenChat.unload()
+            }
         }
         super.onDestroy()
     }

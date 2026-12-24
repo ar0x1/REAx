@@ -1,6 +1,5 @@
 package com.freefall.android.service
 
-import com.freefall.android.data.BrainEngineMode
 import com.freefall.android.data.FeedKind
 import com.freefall.android.data.FreefallRuntime
 import com.freefall.android.protocol.OnDevicePlanner
@@ -12,14 +11,52 @@ import com.freefall.android.vision.VisionSnapshot
 import kotlinx.coroutines.delay
 
 /**
- * Fully offline on-device Freefall brain:
+ * Fully offline on-device ARQ0N brain with clean separation of concerns:
  * 1. Inspects the live screen via [VisionAutomationCoordinator] (Accessibility + ML Kit OCR
- *    Latin/Devanagari + optional LiteRT `.tflite` UI detector, strictly password-masked).
+ *    Latin/Devanagari + LiteRT `.tflite` UI detector, strictly password-masked).
  * 2. Replays saved routines strictly by live role + label (never stale coordinates).
- * 3. Sends compact structured `ScreenContext` (never raw screenshots!) to FunctionGemma 270M.
- * 4. Always falls back cleanly to the instant zero-download [OnDevicePlanner] over fused elements.
+ * 3. Action / tool-calling engine: **Needle 3** (35 MB `.cact`) handles ALL phone actions.
+ * 4. Conversation engine: **Qwen3-0.6B Q4_K_M** (397 MB `.gguf`, non-thinking mode, 2K–4K ctx)
+ *    handles normal chat, Q&A, Hinglish/English replies, and screen explanations.
+ * Raw screenshots are NEVER sent to either model.
  */
 class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
+
+    private companion object {
+        val CONVERSATIONAL_PREFIX = Regex(
+            """^(hi|hello|hey|yo|namaste|salam|good\s+(morning|afternoon|evening)|how\s+are|what\s+is|what's|whats|who\s+is|who\s+are|why\s+|when\s+|where\s+|explain|tell\s+me|describe|summarize|translate|define|meaning\s+of|write\s+a|draft\s+|suggest|recommend|help\s+me\s+understand|kya\s+|kaise\s+|kyu\s+|kyon\s+|kaun\s+|kab\s+|kahan\s+|batao|samjhao|thanks|thank\s+you|bye|ok|okay)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        val EXPLICIT_ACTION_VERB = Regex(
+            """\b(open|launch|start|tap|press|click|hit|toggle|turn\s+on|turn\s+off|enable|disable|scroll|swipe|type|enter|search\s+for|go\s+back|go\s+home|recents|notifications|highlight|run)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+    }
+
+    private fun isLikelyConversation(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return false
+        if (EXPLICIT_ACTION_VERB.containsMatchIn(trimmed)) return false
+        return CONVERSATIONAL_PREFIX.containsMatchIn(trimmed) || trimmed.endsWith("?")
+    }
+
+    private suspend fun replyWithQwen(
+        userMessage: String,
+        screenContext: com.freefall.android.vision.ScreenContext?,
+    ): Boolean {
+        if (runtime.qwenChat.status.value != NativeModelStatus.READY) return false
+        runtime.setAgentState(com.freefall.android.data.AgentVisualState.THINKING, "Thinking…")
+        runtime.setStatusLabel("Thinking (Qwen3)…")
+        val reply = runtime.qwenChat.chat(userMessage = userMessage, screenContext = screenContext)
+            ?: return false
+        runtime.eventLog.add(FeedKind.AGENT, reply)
+        runtime.setAgentState(com.freefall.android.data.AgentVisualState.COMPLETED, reply)
+        runtime.setStatusLabel("Ready")
+        if (runtime.settingsStore.state.value.speakReplies) {
+            runtime.voiceManager.speakOffline(reply)
+        }
+        return true
+    }
 
     suspend fun handleInput(input: String, mode: SessionMode, routineOnly: Boolean) {
         val settings = runtime.settingsStore.state.value
@@ -87,14 +124,14 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
                 else -> Unit
             }
 
-            // Cooperative Dual-Engine Routing:
-            // 1. Needle 3 (primary, fast 35 MB, calibrated confidence)
-            // 2. FunctionGemma 270M (smart fallback when Needle 3 is absent, unsure, or declines)
+            // Clean Separation of Concerns:
+            // - Needle 3 (35 MB) handles ALL tool calls and Android actions.
+            // - Qwen3-0.6B Q4_K_M (397 MB, non-thinking) handles ALL normal conversation & Q&A.
             val needleReady = runtime.needleEngine.status.value == NativeModelStatus.READY
-            val gemmaReady = runtime.nativeLlm.status.value == NativeModelStatus.READY
+            val qwenReady = runtime.qwenChat.status.value == NativeModelStatus.READY
 
-            if (!needleReady && !gemmaReady) {
-                val msg = "Download Needle 3 or FunctionGemma in Settings → AI Models"
+            if (!needleReady && !qwenReady) {
+                val msg = "Download Needle 3 or Qwen3-0.6B in Settings → AI Models"
                 runtime.setAgentState(com.freefall.android.data.AgentVisualState.FAILED, msg)
                 runtime.setStatusLabel("Download AI model")
                 runtime.eventLog.add(
@@ -106,12 +143,19 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
                 return
             }
 
+            // Pure conversational message -> route straight to Qwen3-0.6B (no accidental taps).
+            if (qwenReady && isLikelyConversation(stepText)) {
+                val spoke = replyWithQwen(stepText, context)
+                if (spoke) continue
+            }
+
             runtime.setAgentState(com.freefall.android.data.AgentVisualState.THINKING, "Thinking…")
             runtime.setStatusLabel("Thinking…")
 
             var chosenLines: List<String>? = null
             var chosenSource = ""
             var suppressedFallback: List<String> = emptyList()
+            var needleReplyOnly = false
 
             if (needleReady) {
                 val decision = runtime.needleEngine.planCommandsFromVision(
@@ -120,56 +164,33 @@ class OnDeviceBrainEngine(private val runtime: FreefallRuntime) {
                     screenContext = context,
                 )
                 val conf = decision?.confidence
-                if (decision != null && decision.lines.isNotEmpty() &&
-                    (conf == null || conf >= Needle3Engine.HIGH_CONFIDENCE_THRESHOLD)
-                ) {
-                    chosenLines = decision.lines
-                    chosenSource = "Needle 3" + (conf?.let { " (${(it * 100).toInt()}%)" } ?: "")
-                } else if (decision != null && decision.lines.isNotEmpty() &&
-                    conf != null && conf >= Needle3Engine.LOW_CONFIDENCE_THRESHOLD
-                ) {
-                    if (gemmaReady) {
-                        // Escalate uncertain call to FunctionGemma 270M
-                        runtime.setStatusLabel("Checking with Gemma…")
-                        val gemmaLines = runtime.nativeLlm.planCommandsFromVision(
-                            request = stepText,
-                            mode = mode,
-                            screenContext = context,
-                        )
-                        if (!gemmaLines.isNullOrEmpty()) {
-                            chosenLines = gemmaLines
-                            chosenSource = "FunctionGemma 270M"
-                        } else {
-                            chosenLines = decision.lines
-                            chosenSource = "Needle 3 (${(conf * 100).toInt()}%)"
-                        }
-                    } else {
-                        // No second model installed: keep safe by surfacing for confirmation via say/ask
+                if (decision != null && decision.lines.isNotEmpty()) {
+                    val onlySay = decision.lines.all { it.trimStart().startsWith("say ", ignoreCase = true) }
+                    if (onlySay && qwenReady) {
+                        // Prefer Qwen3-0.6B for natural conversation instead of Needle 3's short reply tool.
+                        needleReplyOnly = true
+                    } else if (conf == null || conf >= Needle3Engine.LOW_CONFIDENCE_THRESHOLD) {
                         chosenLines = decision.lines
-                        chosenSource = "Needle 3 (${(conf * 100).toInt()}%)"
+                        chosenSource = "Needle 3" + (conf?.let { " (${(it * 100).toInt()}%)" } ?: "")
+                    } else if (decision.suppressedLines.isNotEmpty()) {
+                        suppressedFallback = decision.suppressedLines
                     }
                 } else if (decision != null && decision.suppressedLines.isNotEmpty()) {
                     suppressedFallback = decision.suppressedLines
                 }
             }
 
-            // Escalate to FunctionGemma 270M if Needle 3 didn't produce a confident action
-            if (chosenLines.isNullOrEmpty() && gemmaReady) {
-                runtime.setStatusLabel("Thinking (Gemma)…")
-                val gemmaLines = runtime.nativeLlm.planCommandsFromVision(
-                    request = stepText,
-                    mode = mode,
-                    screenContext = context,
-                )
-                if (!gemmaLines.isNullOrEmpty()) {
-                    chosenLines = gemmaLines
-                    chosenSource = "FunctionGemma 270M"
-                }
+            // If Needle 3 only wanted to chat OR found no action tool call, let Qwen3-0.6B answer naturally.
+            if (chosenLines.isNullOrEmpty() && qwenReady && (needleReplyOnly || suppressedFallback.isEmpty())) {
+                val spoke = replyWithQwen(stepText, context)
+                if (spoke) continue
             }
 
             if (chosenLines.isNullOrEmpty()) {
                 val hint = if (suppressedFallback.isNotEmpty()) {
                     "Action withheld (low confidence) — try rephrasing."
+                } else if (!needleReady) {
+                    "Needle 3 is needed for phone actions. Download it in Settings."
                 } else {
                     "Couldn't understand — try again"
                 }

@@ -21,17 +21,17 @@ enum class ThemeMode(val wire: String, val label: String) {
 enum class BrainEngineMode(val wire: String, val label: String, val description: String) {
     ON_DEVICE(
         "on-device",
-        "FunctionGemma 270M",
-        "On-device FunctionGemma 270M model.",
+        "Needle 3 + Qwen3-0.6B",
+        "Needle 3 for actions, Qwen3-0.6B for chat.",
     ),
     NATIVE_LLM(
         "native-llm",
-        "FunctionGemma 270M",
-        "Runs FunctionGemma 270M natively on-device (CPU/GPU). Fully offline.",
+        "Needle 3 + Qwen3-0.6B",
+        "Runs Needle 3 (actions) and Qwen3-0.6B Q4_K_M (chat) offline on-device.",
     ),
     REMOTE_BRAIN(
         "remote-brain",
-        "FunctionGemma 270M",
+        "Needle 3 + Qwen3-0.6B",
         "Legacy compatibility alias.",
     );
 
@@ -47,6 +47,7 @@ data class FreefallSettings(
     val selectedModelPath: String? = null,
     val selectedModelName: String? = null,
     val useGpuBackend: Boolean = false,
+    val chatContextSize: Int = 2048,
     val mode: SessionMode = SessionMode.DRY_RUN,
     val privateMode: Boolean = false,
     val targetPackage: String? = null,
@@ -81,6 +82,7 @@ class SettingsStore(context: Context) {
         selectedModelPath = prefs.getString("selected_model_path", null),
         selectedModelName = prefs.getString("selected_model_name", null),
         useGpuBackend = prefs.getBoolean("use_gpu_backend", false),
+        chatContextSize = prefs.getInt("chat_context_size", 2048).let { if (it >= 4096) 4096 else 2048 },
         mode = SessionMode.fromWire(prefs.getString("mode", FreefallProtocol.DEFAULT_MODE) ?: FreefallProtocol.DEFAULT_MODE),
         privateMode = prefs.getBoolean("private_mode", false),
         targetPackage = prefs.getString("target_package", null),
@@ -99,6 +101,7 @@ class SettingsStore(context: Context) {
         val transformed = transform(_state.value)
         val next = transformed.copy(
             maxFrameWidth = transformed.maxFrameWidth.coerceIn(480, 1920),
+            chatContextSize = if (transformed.chatContextSize >= 4096) 4096 else 2048,
             brainUrl = transformed.brainUrl.trim(),
         )
         _state.value = next
@@ -109,6 +112,7 @@ class SettingsStore(context: Context) {
             .putString("selected_model_path", next.selectedModelPath)
             .putString("selected_model_name", next.selectedModelName)
             .putBoolean("use_gpu_backend", next.useGpuBackend)
+            .putInt("chat_context_size", next.chatContextSize)
             .putString("mode", next.mode.wire)
             .putBoolean("private_mode", next.privateMode)
             .putString("target_package", next.targetPackage)

@@ -276,7 +276,7 @@ fun SettingsScreen(
         Spacer(Modifier.height(Arq0nSpacing.sm))
     }
 
-    // Dual AI Models Sheet (Needle 3 primary + FunctionGemma 270M fallback)
+    // Dual AI Models Sheet (Needle 3 for actions + Qwen3-0.6B Q4_K_M for chat)
     if (showModelSheet) {
         ModalBottomSheet(
             onDismissRequest = { showModelSheet = false },
@@ -293,7 +293,7 @@ fun SettingsScreen(
                 Column {
                     Text("AI Models", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Needle 3 runs fast. FunctionGemma backs it up.",
+                        "Needle 3 handles actions. Qwen3-0.6B handles chat.",
                         style = MaterialTheme.typography.bodySmall,
                         color = c.textMuted,
                     )
@@ -305,9 +305,9 @@ fun SettingsScreen(
                     downloadState = downloadStates[Arq0nModelId.NEEDLE_3] ?: ModelDownloadState.Idle,
                     engineStatus = needleStatus,
                     statusMessage = needleStatusMessage,
-                    showCpuGpuToggle = false,
-                    useGpu = false,
-                    onToggleGpu = {},
+                    showContextToggle = false,
+                    contextSize = 2048,
+                    onSelectContextSize = {},
                     onDownload = { onDownloadModel(Arq0nModelId.NEEDLE_3) },
                     onCancel = { onCancelDownload(Arq0nModelId.NEEDLE_3) },
                     onActivate = { onLoadModel(it) },
@@ -315,19 +315,19 @@ fun SettingsScreen(
                 )
 
                 ModelDownloadCard(
-                    spec = Arq0nModelId.FUNCTION_GEMMA,
-                    installed = installedModels.firstOrNull { it.id == Arq0nModelId.FUNCTION_GEMMA },
-                    downloadState = downloadStates[Arq0nModelId.FUNCTION_GEMMA] ?: ModelDownloadState.Idle,
+                    spec = Arq0nModelId.QWEN3_CHAT,
+                    installed = installedModels.firstOrNull { it.id == Arq0nModelId.QWEN3_CHAT },
+                    downloadState = downloadStates[Arq0nModelId.QWEN3_CHAT] ?: ModelDownloadState.Idle,
                     engineStatus = modelStatus,
                     statusMessage = modelStatusMessage,
-                    showCpuGpuToggle = true,
-                    useGpu = settings.useGpuBackend,
-                    onToggleGpu = { useGpu ->
-                        onUpdateSettings { it.copy(useGpuBackend = useGpu) }
-                        installedModels.firstOrNull { it.id == Arq0nModelId.FUNCTION_GEMMA }?.let(onLoadModel)
+                    showContextToggle = true,
+                    contextSize = settings.chatContextSize,
+                    onSelectContextSize = { ctx ->
+                        onUpdateSettings { it.copy(chatContextSize = ctx) }
+                        installedModels.firstOrNull { it.id == Arq0nModelId.QWEN3_CHAT }?.let(onLoadModel)
                     },
-                    onDownload = { onDownloadModel(Arq0nModelId.FUNCTION_GEMMA) },
-                    onCancel = { onCancelDownload(Arq0nModelId.FUNCTION_GEMMA) },
+                    onDownload = { onDownloadModel(Arq0nModelId.QWEN3_CHAT) },
+                    onCancel = { onCancelDownload(Arq0nModelId.QWEN3_CHAT) },
                     onActivate = { onLoadModel(it) },
                     onDelete = { onDeleteModel(it) },
                 )
@@ -470,7 +470,12 @@ fun SettingsScreen(
                         color = c.textMuted,
                     )
                     Text(
-                        "• Gemma is provided under and subject to the Gemma Terms of Use found at ai.google.dev/gemma/terms (FunctionGemma 270M fine-tune via litert-community/functiongemma-mobile-actions_q8_ekv1024.litertlm).",
+                        "• Qwen3-0.6B (Apache-2.0) — Alibaba Cloud Qwen Team · GGUF quant by Unsloth (unsloth/Qwen3-0.6B-GGUF)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.textMuted,
+                    )
+                    Text(
+                        "• llama.cpp (MIT License) — github.com/ggml-org/llama.cpp",
                         style = MaterialTheme.typography.bodySmall,
                         color = c.textMuted,
                     )
@@ -480,7 +485,7 @@ fun SettingsScreen(
                         color = c.textMuted,
                     )
                     Text(
-                        "• Google LiteRT / LiteRT-LM (Apache-2.0) — github.com/google-ai-edge/LiteRT",
+                        "• Google LiteRT (Apache-2.0) — github.com/google-ai-edge/LiteRT",
                         style = MaterialTheme.typography.bodySmall,
                         color = c.textMuted,
                     )
@@ -515,9 +520,9 @@ private fun ModelDownloadCard(
     downloadState: ModelDownloadState,
     engineStatus: NativeModelStatus,
     statusMessage: String,
-    showCpuGpuToggle: Boolean,
-    useGpu: Boolean,
-    onToggleGpu: (Boolean) -> Unit,
+    showContextToggle: Boolean,
+    contextSize: Int,
+    onSelectContextSize: (Int) -> Unit,
     onDownload: () -> Unit,
     onCancel: () -> Unit,
     onActivate: (InstalledModel) -> Unit,
@@ -600,11 +605,11 @@ private fun ModelDownloadCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (showCpuGpuToggle) {
-                            listOf(false to "CPU", true to "GPU").forEach { (gpu, label) ->
-                                val selected = useGpu == gpu
+                        if (showContextToggle) {
+                            listOf(2048 to "2K ctx", 4096 to "4K ctx").forEach { (ctx, label) ->
+                                val selected = contextSize == ctx
                                 Surface(
-                                    onClick = { onToggleGpu(gpu) },
+                                    onClick = { onSelectContextSize(ctx) },
                                     shape = RoundedCornerShape(Arq0nRadii.pill),
                                     color = if (selected) c.accentMuted else c.surfaceElevated,
                                     border = BorderStroke(1.dp, if (selected) c.accent else c.border),

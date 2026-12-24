@@ -14,7 +14,7 @@ import com.freefall.android.service.Arq0nModelId
 import com.freefall.android.service.FreefallAccessibilityService
 import com.freefall.android.service.FreefallSessionClient
 import com.freefall.android.service.InstalledModel
-import com.freefall.android.service.NativeLlmEngine
+import com.freefall.android.service.QwenChatEngine
 import com.freefall.android.service.NativeModelManager
 import com.freefall.android.service.Needle3Engine
 import com.freefall.android.service.OnDeviceBrainEngine
@@ -138,7 +138,7 @@ class FreefallRuntime(private val app: Application) {
     val sessionClient = FreefallSessionClient(app, this)
     val modelManager = NativeModelManager(app)
     val needleEngine = Needle3Engine()
-    val nativeLlm = NativeLlmEngine(app)
+    val qwenChat = QwenChatEngine()
     val visionCoordinator = VisionAutomationCoordinator(app)
     val offlineBrain = OnDeviceBrainEngine(this)
     val voiceManager = VoiceAudioManager(app, this)
@@ -240,7 +240,7 @@ class FreefallRuntime(private val app: Application) {
                         }
                 }
             }
-            Arq0nModelId.FUNCTION_GEMMA -> {
+            Arq0nModelId.QWEN3_CHAT -> {
                 settingsStore.update {
                     it.copy(
                         engineMode = BrainEngineMode.NATIVE_LLM,
@@ -249,20 +249,20 @@ class FreefallRuntime(private val app: Application) {
                     )
                 }
                 scope.launch {
-                    val useGpu = settingsStore.state.value.useGpuBackend
-                    setStatusLabel("Loading FunctionGemma…")
-                    nativeLlm.loadModel(model.path, useGpu)
+                    val ctxSize = settingsStore.state.value.chatContextSize
+                    setStatusLabel("Loading Qwen3-0.6B…")
+                    qwenChat.loadModel(model.path, contextSize = ctxSize)
                         .onSuccess {
                             updateActiveBrainLabel()
                             eventLog.add(
                                 FeedKind.SYSTEM,
-                                "FunctionGemma 270M ready",
-                                if (useGpu) "Running on GPU" else "Running on CPU",
+                                "Qwen3-0.6B ready",
+                                "Chat mode (${ctxSize / 1024}K context • non-thinking)",
                             )
                         }
                         .onFailure { err ->
                             updateActiveBrainLabel()
-                            eventLog.add(FeedKind.ERROR, "FunctionGemma load failed", err.message ?: "Try CPU mode")
+                            eventLog.add(FeedKind.ERROR, "Qwen3-0.6B load failed", err.message ?: "Try again")
                         }
                 }
             }
@@ -273,9 +273,9 @@ class FreefallRuntime(private val app: Application) {
         scope.launch {
             when (model.id) {
                 Arq0nModelId.NEEDLE_3 -> needleEngine.unload()
-                Arq0nModelId.FUNCTION_GEMMA -> {
+                Arq0nModelId.QWEN3_CHAT -> {
                     if (settingsStore.state.value.selectedModelPath == model.path) {
-                        nativeLlm.unload()
+                        qwenChat.unload()
                         settingsStore.update {
                             it.copy(
                                 selectedModelPath = null,
@@ -294,18 +294,18 @@ class FreefallRuntime(private val app: Application) {
 
     private fun updateActiveBrainLabel() {
         val needleReady = needleEngine.status.value == com.freefall.android.service.NativeModelStatus.READY
-        val gemmaReady = nativeLlm.status.value == com.freefall.android.service.NativeModelStatus.READY
+        val qwenReady = qwenChat.status.value == com.freefall.android.service.NativeModelStatus.READY
         when {
-            needleReady && gemmaReady -> {
-                setConnectionState(ConnectionStatus.DEMO, "Needle 3 + FunctionGemma")
+            needleReady && qwenReady -> {
+                setConnectionState(ConnectionStatus.DEMO, "Needle 3 + Qwen3-0.6B")
                 setStatusLabel("Ready")
             }
             needleReady -> {
-                setConnectionState(ConnectionStatus.DEMO, "Needle 3")
+                setConnectionState(ConnectionStatus.DEMO, "Needle 3 (actions)")
                 setStatusLabel("Ready")
             }
-            gemmaReady -> {
-                setConnectionState(ConnectionStatus.DEMO, "FunctionGemma 270M")
+            qwenReady -> {
+                setConnectionState(ConnectionStatus.DEMO, "Qwen3-0.6B (chat)")
                 setStatusLabel("Ready")
             }
             else -> {
@@ -398,13 +398,12 @@ class FreefallRuntime(private val app: Application) {
         sessionClient.disconnect()
         val settings = settingsStore.state.value
         val needleInstalled = modelManager.getInstalled(Arq0nModelId.NEEDLE_3)
-        val gemmaInstalled = modelManager.getInstalled(Arq0nModelId.FUNCTION_GEMMA)
-
+        val qwenInstalled = modelManager.getInstalled(Arq0nModelId.QWEN3_CHAT)
         val shouldAutoDownload = !autoSetupTriggered
         autoSetupTriggered = true
 
         scope.launch {
-            // 1. Auto-load or auto-download Needle 3 (primary, 35 MB)
+            // 1. Auto-load or auto-download Needle 3 (actions, 35 MB)
             if (needleInstalled != null) {
                 needleEngine.loadModel(needleInstalled.path)
             } else if (shouldAutoDownload) {
@@ -418,23 +417,23 @@ class FreefallRuntime(private val app: Application) {
             }
             updateActiveBrainLabel()
 
-            // 2. Auto-load or auto-download FunctionGemma 270M (fallback, 271 MB) sequentially
-            if (gemmaInstalled != null) {
+            // 2. Auto-load or auto-download Qwen3-0.6B Q4_K_M (chat, 397 MB) sequentially
+            if (qwenInstalled != null) {
                 settingsStore.update {
                     it.copy(
                         engineMode = BrainEngineMode.NATIVE_LLM,
-                        selectedModelPath = gemmaInstalled.path,
-                        selectedModelName = gemmaInstalled.id.displayName,
+                        selectedModelPath = qwenInstalled.path,
+                        selectedModelName = qwenInstalled.id.displayName,
                     )
                 }
-                nativeLlm.loadModel(gemmaInstalled.path, settings.useGpuBackend)
+                qwenChat.loadModel(qwenInstalled.path, contextSize = settings.chatContextSize)
             } else if (shouldAutoDownload) {
                 val needleReady = needleEngine.status.value == com.freefall.android.service.NativeModelStatus.READY
-                setStatusLabel(if (needleReady) "Ready • downloading backup…" else "Setting up FunctionGemma…")
+                setStatusLabel(if (needleReady) "Ready • downloading Qwen3…" else "Setting up Qwen3-0.6B…")
                 if (!needleReady) {
-                    setAgentState(AgentVisualState.PROCESSING, "Setting up FunctionGemma (271 MB)…")
+                    setAgentState(AgentVisualState.PROCESSING, "Setting up Qwen3-0.6B (397 MB)…")
                 }
-                modelManager.downloadModel(Arq0nModelId.FUNCTION_GEMMA)
+                modelManager.downloadModel(Arq0nModelId.QWEN3_CHAT)
                     .onSuccess { model ->
                         settingsStore.update {
                             it.copy(
@@ -443,13 +442,13 @@ class FreefallRuntime(private val app: Application) {
                                 selectedModelName = model.id.displayName,
                             )
                         }
-                        nativeLlm.loadModel(model.path, settings.useGpuBackend)
+                        qwenChat.loadModel(model.path, contextSize = settings.chatContextSize)
                     }
             }
             updateActiveBrainLabel()
             if (agentState.value == AgentVisualState.PROCESSING) {
                 val anyReady = needleEngine.status.value == com.freefall.android.service.NativeModelStatus.READY ||
-                    nativeLlm.status.value == com.freefall.android.service.NativeModelStatus.READY
+                    qwenChat.status.value == com.freefall.android.service.NativeModelStatus.READY
                 setAgentState(
                     if (anyReady) AgentVisualState.IDLE else AgentVisualState.FAILED,
                     if (anyReady) "Tap the orb to speak" else "Check internet to finish setup",

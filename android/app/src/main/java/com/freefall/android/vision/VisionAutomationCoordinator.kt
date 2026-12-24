@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
  * 4. Detect screen change (`ScreenChangeDetector`) & resize (`ImageProcessingManager`)
  * 5. Run ML Kit OCR (Latin + Devanagari) & bundled/imported LiteRT YOLOv8 UI detector concurrently
  * 6. Fuse & deduplicate (`AccessibilityVisionFusion`), strictly keeping password fields masked
- * 7. Return compact `VisionSnapshot` (never sends raw screenshots to FunctionGemma 270M!)
+ * 7. Return compact `VisionSnapshot` (never sends raw screenshots to AI models!)
  */
 class VisionAutomationCoordinator(
     context: Context,

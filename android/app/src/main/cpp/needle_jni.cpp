@@ -18,6 +18,22 @@ namespace {
 std::mutex g_mutex;
 bool g_loaded = false;
 std::string g_loaded_path;
+
+std::string json_escape(const std::string& input) {
+    std::string out;
+    out.reserve(input.size() + 8);
+    for (char ch : input) {
+        switch (ch) {
+            case '\\': out += "\\\\"; break;
+            case '"':  out += "\\\""; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:   out += ch; break;
+        }
+    }
+    return out;
+}
 } // namespace
 
 extern "C" {
@@ -147,7 +163,7 @@ Java_com_freefall_android_service_Needle3Engine_nativeComplete(
     if (rc < 0) {
         const char* err = cactus_last_error();
         LOGE("cactus_complete failed: %s", err ? err : "unknown");
-        std::string safe = err ? err : "cactus_complete failed";
+        std::string safe = json_escape(err ? err : "cactus_complete failed");
         return env->NewStringUTF((std::string("{\"error\":\"") + safe + "\"}").c_str());
     }
     return env->NewStringUTF(out.data());

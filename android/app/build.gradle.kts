@@ -62,7 +62,6 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
         jniLibs {
-            pickFirsts += "**/liblitertlm_jni.so"
             pickFirsts += "**/liblitert_jni.so"
         }
     }
@@ -95,7 +94,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlin.reflect)
-    implementation(libs.litertlm.android)
     implementation(libs.litert)
     implementation(libs.litert.gpu)
     implementation(libs.mlkit.text.latin)
