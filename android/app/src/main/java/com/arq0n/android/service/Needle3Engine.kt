@@ -63,7 +63,7 @@ class Needle3Engine {
                   },
                   "required": ["index"]
                 },
-                "triggers": ["\\b(tap|press|click|select|hit|toggle|enable|disable|turn on|turn off)\\b"]
+                "triggers": ["\\b(tap|press|click|select|hit|toggle|enable|disable|turn on|turn off|daba|dabao|daba de)\\b"]
               },
               {
                 "name": "tap_screen",
@@ -89,7 +89,7 @@ class Needle3Engine {
                   },
                   "required": ["index", "text"]
                 },
-                "triggers": ["\\b(type|write|enter|input|search for)\\b"]
+                "triggers": ["\\b(type|write|enter|input|search for|likh|likho|likh de)\\b"]
               },
               {
                 "name": "open_app",
@@ -101,7 +101,7 @@ class Needle3Engine {
                   },
                   "required": ["name"]
                 },
-                "triggers": ["\\b(open|launch|start)\\b"]
+                "triggers": ["\\b(open|launch|start|khol|kholo|chala|chalao|nikal|nikalo)\\b"]
               },
               {
                 "name": "scroll",
@@ -113,7 +113,7 @@ class Needle3Engine {
                   },
                   "required": ["direction"]
                 },
-                "triggers": ["\\b(scroll|swipe)\\b"]
+                "triggers": ["\\b(scroll|swipe|neeche|niche|upar|down|up)\\b"]
               },
               {
                 "name": "navigate",
@@ -125,7 +125,7 @@ class Needle3Engine {
                   },
                   "required": ["action"]
                 },
-                "triggers": ["\\b(go back|back|home|recents|notifications|recent apps)\\b"]
+                "triggers": ["\\b(go back|back|home|recents|notifications|recent apps|piche|peeche|wapas|vapas)\\b"]
               },
               {
                 "name": "highlight",
@@ -244,11 +244,20 @@ class Needle3Engine {
                 initializedSize = sizeKey
             }
 
-            val summary = ScreenContextBuilder.toCompactPrompt(screenContext, maxItems = 24)
-            val prompt = "Request: $request\nScreen elements:\n$summary"
+            val prompt = if (screenContext.elements.isNotEmpty()) {
+                val summary = ScreenContextBuilder.toCompactPrompt(screenContext, maxItems = 24)
+                "$request\nScreen elements:\n$summary"
+            } else {
+                request
+            }
             val raw = runCatching { nativeComplete(prompt, 192) }.getOrNull() ?: return@withContext null
+            android.util.Log.d("Arq0nNeedle", "raw=${raw.take(400)}")
 
-            parseDecision(raw, w, h)
+            val parsed = parseDecision(raw, w, h)
+            if (parsed == null) {
+                android.util.Log.w("Arq0nNeedle", "Needle 3 parse failed or returned error: ${raw.take(240)}")
+            }
+            parsed
         }
     }
 

@@ -548,12 +548,16 @@ class Arq0nSessionClient(
     }
 
     private fun launchAppByName(name: String): Boolean {
-        val target = runtime.loadLaunchableApps().firstOrNull {
+        val installed = runtime.loadLaunchableApps()
+        val entries = installed.map { HinglishIntentEngine.AppEntry(it.packageName, it.label) }
+        val exact = installed.firstOrNull {
             it.label.equals(name, ignoreCase = true) ||
-                it.packageName.equals(name, ignoreCase = true) ||
-                it.label.contains(name, ignoreCase = true)
-        } ?: return false
-        val intent = context.packageManager.getLaunchIntentForPackage(target.packageName) ?: return false
+                it.packageName.equals(name, ignoreCase = true)
+        }
+        val targetPkg = exact?.packageName
+            ?: HinglishIntentEngine.findBestAppMatch(listOf(name), entries)?.packageName
+            ?: return false
+        val intent = context.packageManager.getLaunchIntentForPackage(targetPkg) ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching { context.startActivity(intent); true }.getOrDefault(false)
     }
