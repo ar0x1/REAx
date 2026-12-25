@@ -209,7 +209,6 @@ Java_com_freefall_android_service_QwenChatEngine_nativeLoad(
     if (!g_model || g_loaded_path != path) {
         free_all_locked();
         llama_model_params mparams = llama_model_default_params();
-        mparams.use_mmap = true;
         g_model = llama_model_load_from_file(path.c_str(), mparams);
         if (!g_model) {
             return env->NewStringUTF("ERROR: Failed to load Qwen3 GGUF model");
