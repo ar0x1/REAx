@@ -225,6 +225,21 @@ class QwenChatEngine {
         }
     }
 
+    /**
+     * Records a fast-path action & reply into chat memory without paying for an extra LLM call,
+     * so follow-up chatbot questions ("what did you just do?") still have full context.
+     */
+    fun recordTurn(userMessage: String, assistantReply: String) {
+        val u = userMessage.trim()
+        val a = assistantReply.trim()
+        if (u.isEmpty() || a.isEmpty()) return
+        history.addLast(ChatTurn("user", u))
+        history.addLast(ChatTurn("assistant", a))
+        while (history.size > MAX_HISTORY_TURNS * 2) {
+            history.removeFirst()
+        }
+    }
+
     fun clearHistory() {
         history.clear()
     }

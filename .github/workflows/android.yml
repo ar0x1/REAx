@@ -105,7 +105,7 @@ jobs:
         run: |
           set -o pipefail
           gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/gradle.log || {
-            echo "::error title=Gradle failure::$(grep -E '^e: |FAILURE:|What went wrong|Caused by:|Execution failed' -A 1 /tmp/gradle.log | head -n 30 | tr '\n' ' ')"
+            echo "::error title=Gradle failure::$(grep -E '^e: |error:|fatal error:|undefined reference|ld\.lld:|FAILED:|FAILURE:|What went wrong|Caused by:|Execution failed' -A 1 /tmp/gradle.log | head -n 45 | tr '\n' ' ')"
             exit 1
           }
           ls -lh app/build/outputs/apk/debug/app-debug.apk

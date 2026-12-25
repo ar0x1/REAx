@@ -84,9 +84,12 @@ class LiteRTInferenceManager {
         closeInternal()
 
         val result = runCatching {
+            var usingGpu = false
             val model = if (preferGpu) {
                 runCatching {
-                    factory(CompiledModel.Options(Accelerator.GPU))
+                    val gpuModel = factory(CompiledModel.Options(Accelerator.GPU))
+                    usingGpu = true
+                    gpuModel
                 }.getOrElse { gpuErr ->
                     Log.w(TAG, "GPU accelerator unavailable ($identifier), falling back to CPU: ${gpuErr.message}")
                     factory(CompiledModel.Options(Accelerator.CPU))
@@ -102,8 +105,7 @@ class LiteRTInferenceManager {
             outputBuffers = outputs
             loadedIdentifier = identifier
 
-            val nonCpu = runCatching { model.isNonCpuFullyAccelerated() }.getOrDefault(false)
-            activeBackend = if (nonCpu) "GPU" else "CPU"
+            activeBackend = if (usingGpu) "GPU" else "CPU"
             Log.i(TAG, "Loaded LiteRT model $identifier (backend=$activeBackend)")
             activeBackend
         }
