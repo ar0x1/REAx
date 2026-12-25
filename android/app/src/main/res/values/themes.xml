@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.FreefallAndroid" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.Arq0nAndroid" parent="android:Theme.Material.NoActionBar">
         <item name="android:statusBarColor">#000000</item>
         <item name="android:navigationBarColor">#090A0B</item>
         <item name="android:windowBackground">#000000</item>

@@ -18,6 +18,8 @@ namespace {
 std::mutex g_mutex;
 bool g_loaded = false;
 std::string g_loaded_path;
+// Keep loaded weights alive for the entire lifetime of the process (cactus_load may retain pointer).
+std::vector<unsigned char> g_model_buffer;
 
 std::string json_escape(const std::string& input) {
     std::string out;
@@ -39,7 +41,7 @@ std::string json_escape(const std::string& input) {
 extern "C" {
 
 JNIEXPORT jboolean JNICALL
-Java_com_freefall_android_service_Needle3Engine_nativeHasEngine(JNIEnv*, jobject) {
+Java_com_arq0n_android_service_Needle3Engine_nativeHasEngine(JNIEnv*, jobject) {
 #if HAS_CACTUS_ENGINE
     return JNI_TRUE;
 #else
@@ -48,7 +50,7 @@ Java_com_freefall_android_service_Needle3Engine_nativeHasEngine(JNIEnv*, jobject
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_freefall_android_service_Needle3Engine_nativeLoad(
+Java_com_arq0n_android_service_Needle3Engine_nativeLoad(
         JNIEnv* env,
         jobject,
         jstring modelPath,
@@ -73,27 +75,29 @@ Java_com_freefall_android_service_Needle3Engine_nativeLoad(
         return env->NewStringUTF("ERROR: needle3.cact file is empty");
     }
     file.seekg(0, std::ios::beg);
-    std::vector<unsigned char> buffer(static_cast<size_t>(size));
-    if (!file.read(reinterpret_cast<char*>(buffer.data()), size)) {
+    std::vector<unsigned char> temp(static_cast<size_t>(size));
+    if (!file.read(reinterpret_cast<char*>(temp.data()), size)) {
         return env->NewStringUTF("ERROR: Failed reading needle3.cact");
     }
 
     // Check Needle 3 magic (0x05E12A84 little-endian)
-    if (buffer.size() < 4) {
+    if (temp.size() < 4) {
         return env->NewStringUTF("ERROR: Incomplete .cact file");
     }
-    const uint32_t magic = static_cast<uint32_t>(buffer[0]) |
-                           (static_cast<uint32_t>(buffer[1]) << 8) |
-                           (static_cast<uint32_t>(buffer[2]) << 16) |
-                           (static_cast<uint32_t>(buffer[3]) << 24);
+    const uint32_t magic = static_cast<uint32_t>(temp[0]) |
+                           (static_cast<uint32_t>(temp[1]) << 8) |
+                           (static_cast<uint32_t>(temp[2]) << 16) |
+                           (static_cast<uint32_t>(temp[3]) << 24);
     if (magic != 0x05E12A84u) {
         return env->NewStringUTF("ERROR: Invalid Needle 3 .cact header");
     }
 
-    const int rc = cactus_load(buffer.data(), static_cast<unsigned long long>(buffer.size()));
+    g_model_buffer.swap(temp);
+    const int rc = cactus_load(g_model_buffer.data(), static_cast<unsigned long long>(g_model_buffer.size()));
     if (rc < 0) {
         const char* err = cactus_last_error();
         std::string msg = std::string("ERROR: ") + (err ? err : "cactus_load failed");
+        g_model_buffer.clear();
         LOGE("%s", msg.c_str());
         return env->NewStringUTF(msg.c_str());
     }
@@ -101,7 +105,7 @@ Java_com_freefall_android_service_Needle3Engine_nativeLoad(
     cactus_set_threads(static_cast<int>(threads));
     g_loaded = true;
     g_loaded_path = path;
-    LOGI("Needle 3 loaded (%zu bytes, threads=%d)", buffer.size(), static_cast<int>(threads));
+    LOGI("Needle 3 loaded (%zu bytes, threads=%d)", g_model_buffer.size(), static_cast<int>(threads));
     return env->NewStringUTF("OK");
 #else
     return env->NewStringUTF("ERROR: Native Cactus engine not bundled in this build");
@@ -109,7 +113,7 @@ Java_com_freefall_android_service_Needle3Engine_nativeLoad(
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_freefall_android_service_Needle3Engine_nativeInit(
+Java_com_arq0n_android_service_Needle3Engine_nativeInit(
         JNIEnv* env,
         jobject,
         jstring systemPrompt,
@@ -137,7 +141,7 @@ Java_com_freefall_android_service_Needle3Engine_nativeInit(
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_freefall_android_service_Needle3Engine_nativeComplete(
+Java_com_arq0n_android_service_Needle3Engine_nativeComplete(
         JNIEnv* env,
         jobject,
         jstring prompt,

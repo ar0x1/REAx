@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Network to connect to the user-configured Freefall brain server -->
+    <!-- Network to connect to the user-configured ARQ0N brain server -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Push-to-talk / Live voice audio input (PCM16 24 kHz mono) -->
@@ -29,14 +29,14 @@
     </queries>
 
     <application
-        android:name=".FreefallApplication"
+        android:name=".Arq0nApplication"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:networkSecurityConfig="@xml/network_security_config"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.FreefallAndroid">
+        android:theme="@style/Theme.Arq0nAndroid">
 
         <!-- Optional GPU libraries for native LiteRT-LM on-device models -->
         <uses-native-library
@@ -59,7 +59,7 @@
 
         <!-- Accessibility service: element inventory, safe gestures, double-Volume-Down kill switch -->
         <service
-            android:name=".service.FreefallAccessibilityService"
+            android:name=".service.Arq0nAccessibilityService"
             android:exported="false"
             android:label="@string/accessibility_service_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
@@ -77,9 +77,15 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
-        <!-- Floating companion pill, ink/annotations overlay, and confirm prompt -->
+        <!-- Floating companion avatar, ink/annotations overlay, and confirm prompt -->
         <service
             android:name=".service.OverlayCompanionService"
             android:exported="false" />
+
+        <!-- Foreground mic service listening for spoken "Aar Kon" wake word -->
+        <service
+            android:name=".service.WakeWordForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
     </application>
 </manifest>

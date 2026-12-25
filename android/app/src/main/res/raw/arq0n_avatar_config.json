@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "character": "ar0x-chibi",
+  "spriteResource": "arq0n_avatar_sheet",
+  "frameWidth": 192,
+  "frameHeight": 192,
+  "columns": 6,
+  "rows": 10,
+  "defaultCorner": "bottom_right",
+  "accentColor": "#A78BFA",
+  "confirmColor": "#E5A024",
+  "states": {
+    "PEEK_IN": {
+      "row": 0,
+      "frames": 6,
+      "fps": 12,
+      "loop": false,
+      "next": "LISTENING"
+    },
+    "IDLE": {
+      "row": 1,
+      "frames": 6,
+      "fps": 7,
+      "loop": true
+    },
+    "TAP_CUTE_1": {
+      "row": 2,
+      "frames": 6,
+      "fps": 12,
+      "loop": false,
+      "next": "IDLE"
+    },
+    "TAP_CUTE_2": {
+      "row": 3,
+      "frames": 6,
+      "fps": 12,
+      "loop": false,
+      "next": "IDLE"
+    },
+    "LISTENING": {
+      "row": 4,
+      "frames": 6,
+      "fps": 10,
+      "loop": true
+    },
+    "PROCESSING": {
+      "row": 5,
+      "frames": 6,
+      "fps": 10,
+      "loop": true
+    },
+    "THINKING": {
+      "row": 5,
+      "frames": 6,
+      "fps": 9,
+      "loop": true
+    },
+    "EXECUTING": {
+      "row": 6,
+      "frames": 6,
+      "fps": 12,
+      "loop": true
+    },
+    "AWAITING_CONFIRM": {
+      "row": 7,
+      "frames": 6,
+      "fps": 8,
+      "loop": true
+    },
+    "COMPLETED": {
+      "row": 8,
+      "frames": 6,
+      "fps": 12,
+      "loop": false,
+      "next": "IDLE"
+    },
+    "FAILED": {
+      "row": 9,
+      "frames": 6,
+      "fps": 6,
+      "loop": true
+    },
+    "TUCK_OUT": {
+      "row": 9,
+      "frames": 6,
+      "fps": 8,
+      "loop": false
+    }
+  }
+}

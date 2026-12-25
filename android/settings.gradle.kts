@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "FreefallAndroid"
+rootProject.name = "ARQ0N"
 include(":app")
