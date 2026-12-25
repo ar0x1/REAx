@@ -171,7 +171,7 @@ std::string sanitize_utf8(const std::string& input) {
 extern "C" {
 
 JNIEXPORT jboolean JNICALL
-Java_com_freefall_android_service_QwenChatEngine_nativeHasEngine(JNIEnv*, jobject) {
+Java_com_arq0n_android_service_QwenChatEngine_nativeHasEngine(JNIEnv*, jobject) {
 #if HAS_LLAMA_ENGINE
     return JNI_TRUE;
 #else
@@ -180,7 +180,7 @@ Java_com_freefall_android_service_QwenChatEngine_nativeHasEngine(JNIEnv*, jobjec
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_freefall_android_service_QwenChatEngine_nativeLoad(
+Java_com_arq0n_android_service_QwenChatEngine_nativeLoad(
         JNIEnv* env,
         jobject,
         jstring modelPath,
@@ -246,7 +246,7 @@ Java_com_freefall_android_service_QwenChatEngine_nativeLoad(
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_freefall_android_service_QwenChatEngine_nativeGenerate(
+Java_com_arq0n_android_service_QwenChatEngine_nativeGenerate(
         JNIEnv* env,
         jobject,
         jstring prompt,
@@ -342,7 +342,7 @@ Java_com_freefall_android_service_QwenChatEngine_nativeGenerate(
 }
 
 JNIEXPORT void JNICALL
-Java_com_freefall_android_service_QwenChatEngine_nativeUnload(JNIEnv*, jobject) {
+Java_com_arq0n_android_service_QwenChatEngine_nativeUnload(JNIEnv*, jobject) {
 #if HAS_LLAMA_ENGINE
     std::lock_guard<std::mutex> lock(g_mutex);
     free_all_locked();

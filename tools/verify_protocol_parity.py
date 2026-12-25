@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static parity & integrity verifier for the Freefall Android port.
+"""Static parity & integrity verifier for the ARQ0N Android port.
 
 Checks:
 1. Kotlin protocol constants match `protocol/freefall-protocol.v1.json` (modes,
@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ANDROID = ROOT / "android"
-PROTO_MODELS = ANDROID / "app/src/main/java/com/freefall/android/protocol/ProtocolModels.kt"
+PROTO_MODELS = ANDROID / "app/src/main/java/com/arq0n/android/protocol/ProtocolModels.kt"
 SPEC_PATH = Path("/tmp/freefall-ref/protocol/freefall-protocol.v1.json")
 
 

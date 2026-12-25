@@ -1,9 +1,9 @@
-# Keep kotlinx.serialization models for Freefall protocol v1
+# Keep kotlinx.serialization models for ARQ0N protocol v1
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt
--keepclassmembers class com.freefall.android.protocol.** {
+-keepclassmembers class com.arq0n.android.protocol.** {
     *** Companion;
 }
--keepclasseswithmembers class com.freefall.android.protocol.** {
+-keepclasseswithmembers class com.arq0n.android.protocol.** {
     kotlinx.serialization.KSerializer serializer(...);
 }

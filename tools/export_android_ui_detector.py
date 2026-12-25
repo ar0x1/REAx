@@ -159,7 +159,7 @@ def inspect_tflite(tflite_path: Path) -> dict:
 
 def main() -> int:
     args = parse_args()
-    work_dir = Path("/tmp/freefall_ui_detector_export")
+    work_dir = Path("/tmp/arq0n_ui_detector_export")
     work_dir.mkdir(parents=True, exist_ok=True)
 
     pt_path = args.local_pt if args.local_pt else download_weights(work_dir)

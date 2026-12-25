@@ -39,7 +39,7 @@ std::string json_escape(const std::string& input) {
 extern "C" {
 
 JNIEXPORT jboolean JNICALL
-Java_com_freefall_android_service_Needle3Engine_nativeHasEngine(JNIEnv*, jobject) {
+Java_com_arq0n_android_service_Needle3Engine_nativeHasEngine(JNIEnv*, jobject) {
 #if HAS_CACTUS_ENGINE
     return JNI_TRUE;
 #else
@@ -48,7 +48,7 @@ Java_com_freefall_android_service_Needle3Engine_nativeHasEngine(JNIEnv*, jobject
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_freefall_android_service_Needle3Engine_nativeLoad(
+Java_com_arq0n_android_service_Needle3Engine_nativeLoad(
         JNIEnv* env,
         jobject,
         jstring modelPath,
@@ -109,7 +109,7 @@ Java_com_freefall_android_service_Needle3Engine_nativeLoad(
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_freefall_android_service_Needle3Engine_nativeInit(
+Java_com_arq0n_android_service_Needle3Engine_nativeInit(
         JNIEnv* env,
         jobject,
         jstring systemPrompt,
@@ -137,7 +137,7 @@ Java_com_freefall_android_service_Needle3Engine_nativeInit(
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_freefall_android_service_Needle3Engine_nativeComplete(
+Java_com_arq0n_android_service_Needle3Engine_nativeComplete(
         JNIEnv* env,
         jobject,
         jstring prompt,
