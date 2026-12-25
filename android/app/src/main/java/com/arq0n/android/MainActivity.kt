@@ -49,6 +49,7 @@ import com.arq0n.android.data.FeedKind
 import com.arq0n.android.data.ThemeMode
 import com.arq0n.android.service.OverlayCompanionService
 import com.arq0n.android.service.ScreenCaptureService
+import com.arq0n.android.service.WakeWordForegroundService
 import com.arq0n.android.ui.components.Arq0nSplashOverlay
 import com.arq0n.android.ui.screens.RoutinesScreen
 import com.arq0n.android.ui.screens.SettingsScreen
@@ -274,7 +275,7 @@ class MainActivity : ComponentActivity() {
                                         if (!Settings.canDrawOverlays(this@MainActivity)) {
                                             openOverlaySettings()
                                         } else if (OverlayCompanionService.instance == null) {
-                                            OverlayCompanionService.start(this@MainActivity)
+                                            OverlayCompanionService.start(this@MainActivity, summonNow = true)
                                         } else {
                                             OverlayCompanionService.stop(this@MainActivity)
                                         }
@@ -332,7 +333,31 @@ class MainActivity : ComponentActivity() {
                                     visionDetectorStatus = visionDetectorStatus,
                                     visionDetectorDetail = visionDetectorDetail,
                                     visionDetectorSource = visionDetectorSource,
-                                    onUpdateSettings = { transform -> runtime.settingsStore.update(transform) },
+                                    onUpdateSettings = { transform ->
+                                        val before = runtime.settingsStore.state.value
+                                        runtime.settingsStore.update(transform)
+                                        val after = runtime.settingsStore.state.value
+                                        if (before.avatarCorner != after.avatarCorner ||
+                                            before.avatarSizeDp != after.avatarSizeDp ||
+                                            before.avatarAutoTuckSec != after.avatarAutoTuckSec
+                                        ) {
+                                            OverlayCompanionService.instance?.applySettings()
+                                        }
+                                        if (before.wakeWordEnabled != after.wakeWordEnabled) {
+                                            if (after.wakeWordEnabled) {
+                                                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                } else {
+                                                    WakeWordForegroundService.start(this@MainActivity)
+                                                    if (Settings.canDrawOverlays(this@MainActivity) && OverlayCompanionService.instance == null) {
+                                                        OverlayCompanionService.start(this@MainActivity, summonNow = true)
+                                                    }
+                                                }
+                                            } else {
+                                                WakeWordForegroundService.stop(this@MainActivity)
+                                            }
+                                        }
+                                    },
                                     onDownloadModel = { spec -> runtime.downloadAndSetupModel(spec) },
                                     onCancelDownload = { spec -> runtime.cancelModelDownload(spec) },
                                     onImportVisionDetector = { visionDetectorPickerLauncher.launch(arrayOf("*/*")) },

@@ -77,9 +77,15 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
-        <!-- Floating companion pill, ink/annotations overlay, and confirm prompt -->
+        <!-- Floating companion avatar, ink/annotations overlay, and confirm prompt -->
         <service
             android:name=".service.OverlayCompanionService"
             android:exported="false" />
+
+        <!-- Foreground mic service listening for spoken "Aar Kon" wake word -->
+        <service
+            android:name=".service.WakeWordForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
     </application>
 </manifest>

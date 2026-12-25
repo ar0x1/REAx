@@ -150,6 +150,7 @@ class Arq0nRuntime(private val app: Application) {
     fun setAgentState(state: AgentVisualState, taskLabel: String? = null) {
         _agentState.value = state
         if (taskLabel != null) _currentTaskLabel.value = taskLabel
+        OverlayCompanionService.instance?.updateState(state, taskLabel ?: _currentTaskLabel.value, _emergencyStopped.value)
     }
 
     fun updateCaptureState(state: ScreenCaptureState, reason: String) {

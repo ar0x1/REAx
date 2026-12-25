@@ -3,6 +3,7 @@ package com.arq0n.android.data
 import android.content.Context
 import com.arq0n.android.protocol.Arq0nProtocol
 import com.arq0n.android.protocol.SessionMode
+import com.arq0n.android.service.AvatarCorner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,6 +61,10 @@ data class Arq0nSettings(
     val consentAccepted: Boolean = false,
     val showFloatingCompanion: Boolean = true,
     val driveConsent: Boolean = false,
+    val wakeWordEnabled: Boolean = false,
+    val avatarCorner: AvatarCorner = AvatarCorner.BOTTOM_RIGHT,
+    val avatarSizeDp: Int = 84,
+    val avatarAutoTuckSec: Int = 15,
 ) {
     val captureMode: String get() = if (privateMode && !targetPackage.isNullOrBlank()) "app" else "screen"
     val offlineDemo: Boolean get() = true
@@ -95,6 +100,10 @@ class SettingsStore(context: Context) {
         consentAccepted = prefs.getBoolean("consent_accepted", false),
         showFloatingCompanion = prefs.getBoolean("show_floating_companion", true),
         driveConsent = prefs.getBoolean("drive_consent", false),
+        wakeWordEnabled = prefs.getBoolean("wake_word_enabled", false),
+        avatarCorner = AvatarCorner.fromWire(prefs.getString("avatar_corner", AvatarCorner.BOTTOM_RIGHT.wire)),
+        avatarSizeDp = prefs.getInt("avatar_size_dp", 84).coerceIn(64, 128),
+        avatarAutoTuckSec = prefs.getInt("avatar_auto_tuck_sec", 15).coerceIn(0, 60),
     )
 
     fun update(transform: (Arq0nSettings) -> Arq0nSettings) {
@@ -103,6 +112,8 @@ class SettingsStore(context: Context) {
             maxFrameWidth = transformed.maxFrameWidth.coerceIn(480, 1920),
             chatContextSize = if (transformed.chatContextSize >= 4096) 4096 else 2048,
             brainUrl = transformed.brainUrl.trim(),
+            avatarSizeDp = transformed.avatarSizeDp.coerceIn(64, 128),
+            avatarAutoTuckSec = transformed.avatarAutoTuckSec.coerceIn(0, 60),
         )
         _state.value = next
         prefs.edit()
@@ -125,6 +136,10 @@ class SettingsStore(context: Context) {
             .putBoolean("consent_accepted", next.consentAccepted)
             .putBoolean("show_floating_companion", next.showFloatingCompanion)
             .putBoolean("drive_consent", next.driveConsent)
+            .putBoolean("wake_word_enabled", next.wakeWordEnabled)
+            .putString("avatar_corner", next.avatarCorner.wire)
+            .putInt("avatar_size_dp", next.avatarSizeDp)
+            .putInt("avatar_auto_tuck_sec", next.avatarAutoTuckSec)
             .apply()
     }
 }

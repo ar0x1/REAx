@@ -57,6 +57,7 @@ import com.arq0n.android.data.Arq0nSettings
 import com.arq0n.android.data.InstalledAppItem
 import com.arq0n.android.data.ThemeMode
 import com.arq0n.android.service.Arq0nModelId
+import com.arq0n.android.service.AvatarCorner
 import com.arq0n.android.service.InstalledModel
 import com.arq0n.android.service.ModelDownloadState
 import com.arq0n.android.service.NativeModelStatus
@@ -188,6 +189,81 @@ fun SettingsScreen(
                 title = "Voice replies",
                 checked = settings.speakReplies,
                 onCheckedChange = { checked -> onUpdateSettings { it.copy(speakReplies = checked) } },
+            )
+            HorizontalDivider(color = c.divider, modifier = Modifier.padding(start = 64.dp))
+            Arq0nToggleRow(
+                icon = Icons.Rounded.RecordVoiceOver,
+                title = "Wake word (\"Aar Kon\")",
+                subtitle = "Uses mic notification · tap avatar for cute reaction",
+                checked = settings.wakeWordEnabled,
+                onCheckedChange = { checked -> onUpdateSettings { it.copy(wakeWordEnabled = checked) } },
+            )
+        }
+
+        // Companion Avatar Group
+        Arq0nSectionLabel("Floating Avatar")
+        Arq0nPanel(contentPadding = PaddingValues(Arq0nSpacing.md)) {
+            Text(
+                text = "Dock corner",
+                style = MaterialTheme.typography.titleSmall,
+                color = c.textPrimary,
+            )
+            Spacer(Modifier.height(Arq0nSpacing.xs))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Arq0nSpacing.xs),
+            ) {
+                AvatarCorner.entries.forEach { corner ->
+                    val selected = settings.avatarCorner == corner
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onUpdateSettings { it.copy(avatarCorner = corner) } },
+                        color = if (selected) c.accentMuted else c.surface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (selected) c.accent else c.divider),
+                    ) {
+                        Text(
+                            text = when (corner) {
+                                AvatarCorner.TOP_LEFT -> "Top L"
+                                AvatarCorner.TOP_RIGHT -> "Top R"
+                                AvatarCorner.BOTTOM_LEFT -> "Bot L"
+                                AvatarCorner.BOTTOM_RIGHT -> "Bot R"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selected) c.accent else c.textSecondary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(Arq0nSpacing.md))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Avatar size", style = MaterialTheme.typography.titleSmall, color = c.textPrimary)
+                Text("${settings.avatarSizeDp} dp", style = MaterialTheme.typography.labelMedium, color = c.accent)
+            }
+            Slider(
+                value = settings.avatarSizeDp.toFloat(),
+                onValueChange = { v -> onUpdateSettings { it.copy(avatarSizeDp = v.toInt().coerceIn(64, 128)) } },
+                valueRange = 64f..128f,
+                colors = SliderDefaults.colors(thumbColor = c.accent, activeTrackColor = c.accent),
+            )
+            HorizontalDivider(color = c.divider)
+            Spacer(Modifier.height(Arq0nSpacing.sm))
+            Arq0nToggleRow(
+                icon = Icons.Rounded.TouchApp,
+                title = "Auto-tuck to edge when idle",
+                subtitle = "Tucks after 15s · double-tap or hold for quick menu",
+                checked = settings.avatarAutoTuckSec > 0,
+                onCheckedChange = { enabled ->
+                    onUpdateSettings { it.copy(avatarAutoTuckSec = if (enabled) 15 else 0) }
+                },
             )
         }
 
