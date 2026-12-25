@@ -104,10 +104,22 @@ jobs:
         working-directory: android
         run: |
           set -o pipefail
-          gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/gradle.log || {
-            echo "::error title=Gradle failure::$(grep -E '^e: |error:|fatal error:|undefined reference|ld\.lld:|FAILED:|FAILURE:|What went wrong|Caused by:|Execution failed' -A 1 /tmp/gradle.log | head -n 45 | tr '\n' ' ')"
-            exit 1
+          run_gradle() {
+            gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/gradle.log
           }
+          if ! run_gradle; then
+            if grep -qE "status code 429|Too Many Requests|Connection reset|Read timed out" /tmp/gradle.log; then
+              echo "::warning::Transient Maven/network error detected — retrying once after 20s..."
+              sleep 20
+              run_gradle || {
+                echo "::error title=Gradle failure::$(grep -E '^e: |error:|fatal error:|undefined reference|ld\.lld:|FAILED:|FAILURE:|What went wrong|Caused by:|Execution failed' -A 1 /tmp/gradle.log | head -n 45 | tr '\n' ' ')"
+                exit 1
+              }
+            else
+              echo "::error title=Gradle failure::$(grep -E '^e: |error:|fatal error:|undefined reference|ld\.lld:|FAILED:|FAILURE:|What went wrong|Caused by:|Execution failed' -A 1 /tmp/gradle.log | head -n 45 | tr '\n' ' ')"
+              exit 1
+            fi
+          fi
           ls -lh app/build/outputs/apk/debug/app-debug.apk
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/ARQ0N.apk
           echo "::notice title=APK Built::$(ls -lh app/build/outputs/apk/debug/ARQ0N.apk)"
