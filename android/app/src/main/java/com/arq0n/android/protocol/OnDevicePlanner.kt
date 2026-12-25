@@ -21,21 +21,48 @@ object OnDevicePlanner {
         val suggestedRoutine: RoutinePlan? = null,
     )
 
-    private val STEP_SPLIT_REGEX = Regex("""\s+(?:and\s+then|then|;\s*|\s*,\s*then\s+)\s*""", RegexOption.IGNORE_CASE)
+    private val STEP_SPLIT_REGEX = Regex(
+        """\s*(?:;|,\s*(?:then|phir|fir|aur)\s+|\s+(?:and\s+then|then|uske\s+baad|iske\s+baad|phir|fir|उसके\s+बाद|इसके\s+बाद|फिर)\s+)\s*""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val SOFT_CONJUNCTION_SPLIT = Regex("""\s+(?:and|aur|और)\s+""", RegexOption.IGNORE_CASE)
+    private val STEP_ACTION_CUE = Regex(
+        """\b(open|opn|launch|start|khol|kholo|kholdo|kholde|chala|chalao|nikal|nikalo|dikha|dikhao|tap|click|press|hit|type|write|enter|input|search|toggle|turn\s+on|turn\s+off|enable|disable|scroll|swipe|down|up|left|right|back|home|recents|notifications|neeche|niche|upar|piche|peeche|wapas|vapas|dabao|daba|likho|likh|band|chalu)\b|(?:खोल|खोलो|चला|चलाओ|निकालो|दिखाओ|दबाओ|दबा|लिखो|लिख|नीचे|ऊपर|पीछे|वापस|होम|बंद|चालू|सर्च|नोटिफिकेशन)""",
+        RegexOption.IGNORE_CASE,
+    )
     private val STOP_WORDS = setOf(
         "the", "a", "an", "to", "on", "at", "in", "into", "for", "button", "icon",
         "tab", "option", "item", "field", "box", "input", "please", "can", "you", "me",
     )
 
     /**
-     * Splits chained requests like "open settings and then tap wifi".
+     * Splits chained English, Hinglish, and Hindi multi-step requests such as:
+     * - "open settings and then tap wifi"
+     * - "yt khol phir neeche kar uske baad back ja"
+     * - "youtube khol aur scroll down"
+     * Preserves normal chat phrases like "tell me about cats and dogs" intact.
      */
-    fun splitSteps(raw: String): List<String> =
-        raw.trim()
+    fun splitSteps(raw: String): List<String> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return emptyList()
+
+        val hardParts = trimmed
             .split(STEP_SPLIT_REGEX)
             .map { it.trim() }
             .filter { it.isNotEmpty() }
-            .ifEmpty { listOf(raw.trim()).filter { it.isNotEmpty() } }
+
+        val out = mutableListOf<String>()
+        for (part in hardParts) {
+            // Split on "and" / "aur" / "और" only when both sides contain real action cues.
+            val softParts = part.split(SOFT_CONJUNCTION_SPLIT)
+            if (softParts.size > 1 && softParts.all { it.trim().isNotEmpty() && STEP_ACTION_CUE.containsMatchIn(it) }) {
+                out.addAll(softParts.map { it.trim() })
+            } else {
+                out.add(part)
+            }
+        }
+        return out.ifEmpty { listOf(trimmed) }
+    }
 
     /**
      * Plans a single step against the live Accessibility element table and installed apps.

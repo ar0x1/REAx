@@ -25,6 +25,27 @@ class OnDevicePlannerTest {
     fun splitsChainedMultiStepCommands() {
         val steps = OnDevicePlanner.splitSteps("open settings and then tap network")
         assertEquals(listOf("open settings", "tap network"), steps)
+
+        assertEquals(
+            listOf("yt khol", "neeche kar", "back ja"),
+            OnDevicePlanner.splitSteps("yt khol phir neeche kar uske baad back ja"),
+        )
+        assertEquals(
+            listOf("youtube khol", "scroll down"),
+            OnDevicePlanner.splitSteps("youtube khol aur scroll down"),
+        )
+        assertEquals(
+            listOf("यूट्यूब खोलो", "नीचे करो", "वापस जाओ"),
+            OnDevicePlanner.splitSteps("यूट्यूब खोलो फिर नीचे करो और वापस जाओ"),
+        )
+        assertEquals(
+            listOf("tell me about cats and dogs"),
+            OnDevicePlanner.splitSteps("tell me about cats and dogs"),
+        )
+        assertEquals(
+            listOf("chai aur biscuit ki kahani sunao"),
+            OnDevicePlanner.splitSteps("chai aur biscuit ki kahani sunao"),
+        )
     }
 
     @Test

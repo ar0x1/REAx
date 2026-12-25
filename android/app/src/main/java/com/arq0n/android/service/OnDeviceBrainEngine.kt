@@ -120,7 +120,10 @@ class OnDeviceBrainEngine(private val runtime: Arq0nRuntime) {
                     userInput = stepText,
                 )
                 if (!ok) return
-                if (idx < steps.lastIndex) delay(450L)
+                if (idx < steps.lastIndex) {
+                    val waitMs = if (directMatch.matchedVerb.startsWith("open_app")) 850L else 450L
+                    delay(waitMs)
+                }
                 continue
             }
 
@@ -178,7 +181,10 @@ class OnDeviceBrainEngine(private val runtime: Arq0nRuntime) {
                                 userInput = stepText,
                             )
                             if (!ok) return
-                            if (idx < steps.lastIndex) delay(450L)
+                            if (idx < steps.lastIndex) {
+                                val waitMs = if (resolvedDirect.matchedVerb.startsWith("open_app")) 850L else 450L
+                                delay(waitMs)
+                            }
                             continue
                         }
                     }
