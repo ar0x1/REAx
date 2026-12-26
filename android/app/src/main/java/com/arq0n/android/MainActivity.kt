@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Tune
@@ -51,7 +50,6 @@ import com.arq0n.android.service.OverlayCompanionService
 import com.arq0n.android.service.ScreenCaptureService
 import com.arq0n.android.service.WakeWordForegroundService
 import com.arq0n.android.ui.components.Arq0nSplashOverlay
-import com.arq0n.android.ui.screens.RoutinesScreen
 import com.arq0n.android.ui.screens.SettingsScreen
 import com.arq0n.android.ui.screens.SetupScreen
 import com.arq0n.android.ui.screens.TalkScreen
@@ -152,8 +150,6 @@ class MainActivity : ComponentActivity() {
                 val overlayEnabled by runtime.overlayEnabled.collectAsState()
                 val emergencyStopped by runtime.emergencyStopped.collectAsState()
                 val feed by runtime.eventLog.entries.collectAsState()
-                val routines by runtime.routinesStore.routines.collectAsState()
-                val pendingCandidate by runtime.routinesStore.pendingCandidate.collectAsState()
                 val installedModels by runtime.modelManager.models.collectAsState()
                 val downloadStates by runtime.modelManager.downloadStates.collectAsState()
                 val needleStatus by runtime.needleEngine.status.collectAsState()
@@ -209,19 +205,12 @@ class MainActivity : ComponentActivity() {
                                         selected = selectedTab == 1,
                                         onClick = { selectedTab = 1 },
                                         colors = navColors,
-                                        icon = { Icon(Icons.Rounded.AccountTree, contentDescription = null) },
-                                        label = { Text("Saved", style = MaterialTheme.typography.labelSmall) },
-                                    )
-                                    NavigationBarItem(
-                                        selected = selectedTab == 2,
-                                        onClick = { selectedTab = 2 },
-                                        colors = navColors,
                                         icon = { Icon(Icons.Rounded.Security, contentDescription = null) },
                                         label = { Text("Setup", style = MaterialTheme.typography.labelSmall) },
                                     )
                                     NavigationBarItem(
-                                        selected = selectedTab == 3,
-                                        onClick = { selectedTab = 3 },
+                                        selected = selectedTab == 2,
+                                        onClick = { selectedTab = 2 },
                                         colors = navColors,
                                         icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
                                         label = { Text("Settings", style = MaterialTheme.typography.labelSmall) },
@@ -281,29 +270,10 @@ class MainActivity : ComponentActivity() {
                                         }
                                     },
                                     onResumeFromSecure = { runtime.resumeAfterManualAction() },
-                                    onOpenSettings = { selectedTab = 3 },
                                     onEmergencyStop = { runtime.triggerEmergencyStop("escape") },
                                 )
 
-                                1 -> RoutinesScreen(
-                                    routines = routines,
-                                    pendingCandidate = pendingCandidate,
-                                    onApproveCandidate = {
-                                        runtime.routinesStore.approveCandidate()
-                                        runtime.sessionClient.syncRoutines()
-                                    },
-                                    onDismissCandidate = { runtime.routinesStore.dismissCandidate() },
-                                    onRunRoutine = { plan ->
-                                        selectedTab = 0
-                                        runtime.sendTextCommand("run ${plan.request}", routineOnly = true)
-                                    },
-                                    onDeleteRoutine = { plan ->
-                                        runtime.routinesStore.delete(plan)
-                                        runtime.sessionClient.syncRoutines()
-                                    },
-                                )
-
-                                2 -> SetupScreen(
+                                1 -> SetupScreen(
                                     settings = settings,
                                     accessibilityEnabled = accessibilityEnabled,
                                     overlayEnabled = overlayEnabled,
@@ -321,7 +291,7 @@ class MainActivity : ComponentActivity() {
                                     onRefresh = { runtime.refreshPermissions() },
                                 )
 
-                                3 -> SettingsScreen(
+                                2 -> SettingsScreen(
                                     settings = settings,
                                     installedApps = installedApps,
                                     installedModels = installedModels,

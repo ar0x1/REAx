@@ -28,7 +28,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
@@ -96,7 +95,6 @@ fun TalkScreen(
     onToggleCapture: () -> Unit,
     onToggleOverlay: () -> Unit,
     onResumeFromSecure: () -> Unit,
-    onOpenSettings: () -> Unit,
     onEmergencyStop: () -> Unit,
 ) {
     val c = Arq0nTokens.colors
@@ -192,12 +190,6 @@ fun TalkScreen(
                         Spacer(Modifier.width(6.dp))
                         Text(modeShortLabel, style = MaterialTheme.typography.bodySmall, color = c.textPrimary)
                     }
-                }
-                IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(Icons.Rounded.Settings, contentDescription = "Settings", tint = c.textSecondary, modifier = Modifier.size(20.dp))
                 }
             }
         }
